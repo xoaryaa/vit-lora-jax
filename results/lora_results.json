@@ -1,0 +1,26 @@
+[
+ {
+  "label": "clustered p=0 (control)",
+  "adapters": 66280,
+  "before": 0.7949,
+  "after": 0.8042
+ },
+ {
+  "label": "p=0.1 seed=102",
+  "adapters": 66280,
+  "before": 0.7845,
+  "after": 0.8036
+ },
+ {
+  "label": "p=0.5 seed=132",
+  "adapters": 66280,
+  "before": 0.7386,
+  "after": 0.801
+ },
+ {
+  "label": "clean FP32 (control 2)",
+  "adapters": 66280,
+  "before": 0.8083,
+  "after": 0.8081
+ }
+]
