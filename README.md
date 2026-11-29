@@ -4,10 +4,6 @@
 
 Can small low-rank adapters recover the accuracy a Vision Transformer loses when its
 weights are clustered into 4-bit codebooks and stored in faulty multi-level memory?
-This project ports the clustering → fault-injection → LoRA-recovery pipeline from
-[Fault-Tolerant-LoRA](https://github.com/RoroDev2023/Fault-Tolerant-LoRA) (Prof. Brandon
-Reagen's group, NYU), which studies ResNet-18, to a ViT trained from scratch on CIFAR-10,
-implemented in JAX and Flax NNX.
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/xoaryaa/vit-lora-jax/blob/main/vit_lora_jax.ipynb)
 
@@ -116,8 +112,3 @@ Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax ____ (fill i
 - Measure how much each fault perturbs the weights, to explain the robustness difference
   from ResNet-18.
 
-## Acknowledgments
-
-The pipeline design, fault model and LoRA settings follow
-[Fault-Tolerant-LoRA](https://github.com/RoroDev2023/Fault-Tolerant-LoRA) from Prof. Brandon
-Reagen's group at NYU. The ResNet-18 comparison numbers come from that repository's README.
