@@ -24,6 +24,12 @@ weights are clustered into 4-bit codebooks and stored in faulty multi-level memo
 - **The controls separate the effects.** LoRA on the clean FP32 model gains nothing
   (−0.02 pp), so the gains are not just extra training. LoRA on the fault-free clustered
   model gains +0.93 pp, which is recovery of clustering error.
+- **Keeping adapters separate trades latency for storage.** Unmerged adapters add 27%
+  latency at batch 256 and 69% at batch 1 on a T4, even though they add less than 4% to
+  the FLOPs. Folding them into the weights removes the overhead, and INT8 weight-only
+  quantization of the folded model costs no accuracy. However, the folded INT8 weights take
+  1.92 MB, against 1.26 MB for 4-bit clustered weights plus adapters, and folding requires
+  rewriting the stored weights.
 
 ## Method
 
@@ -83,6 +89,49 @@ Rates above 10% are stress tests, not realistic operating points.
 Each faulty run uses the first saved pattern at its rate, as the lab repo does, not the
 worst pattern. Raw numbers are in [`results/`](results/).
 
+### Deployment: folding, INT8 and latency
+
+The adapters trained at *p* = 50% (seed 132) were folded into the base weights
+(W' = W + (α/r)·AB). The folded weights were then quantized with symmetric weight-only
+INT8 post-training quantization, using one scale per output channel or one scale per tensor.
+
+| Model | Test accuracy |
+| --- | ---: |
+| LoRA, unmerged | 80.10% |
+| LoRA, folded (FP32) | 80.10% |
+| Folded, INT8 per-channel | 80.13% |
+| Folded, INT8 per-tensor | 80.08% |
+
+Folding is exact. INT8 makes no measurable difference for this model, and the
+per-channel and per-tensor results are within noise of each other.
+
+Latency was measured on a Colab T4 with FP32 compute and `jax.jit`. Each figure is the median
+of 5 rounds, in randomized model order, of the median of 100 timed calls; the range across
+rounds is in brackets.
+
+| Model | Batch 1 | Batch 256 |
+| --- | ---: | ---: |
+| Base FP32 | 1.013 ms [1.003–1.217] | 35.75 ms [33.55–37.36] |
+| LoRA, unmerged | 1.714 ms [1.701–2.682] (+69%) | 45.29 ms [43.25–48.78] (+27%) |
+| LoRA, folded | 1.006 ms [0.998–1.240] | 35.00 ms [33.66–37.31] |
+
+The adapters add less than 4% to the FLOPs but 27–69% to the latency. A likely explanation is
+that each rank-4 branch adds kernel launches and has to read the full activation tensor while
+doing almost no arithmetic. This has not been profiled yet.
+
+| Deployment option | Weight storage | Latency (batch 256) | Accuracy at 50% faults |
+| --- | ---: | ---: | ---: |
+| FP32 dense (no faults) | 7.22 MB | 35.75 ms | 80.83% (clean) |
+| 4-bit clustered + unmerged LoRA | **1.26 MB** | 45.29 ms | 80.10% |
+| Folded + INT8 weights | 1.92 MB | 35.00 ms | 80.13% |
+
+Storage is the logical size: 4-bit indices, FP32 codebooks, INT8 values with FP32 scales,
+FP32 adapters, and the parameters that stay in FP32. It does not include file overhead.
+Latency is FP32 compute in every row: the clustered weights are decoded to FP32, and INT8
+is fake-quantized, so the INT8 row shows accuracy, not INT8 speed. Folding only applies when
+the stored weights can be rewritten. In the faulty-memory setting the lab repo targets,
+the adapters stay in a separate, reliable branch.
+
 ## Caveats
 
 - Each LoRA condition uses one fault pattern and one training seed. Differences smaller than
@@ -104,8 +153,8 @@ Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax ____ (fill i
 
 ## Next steps
 
-- Fold the adapters into the base weights, apply INT8 post-training quantization, and
-  benchmark latency with the adapters merged and unmerged.
+- Profile the unmerged-adapter overhead to test the memory-traffic and kernel-launch
+  explanation.
 - Add the lab's level-dependent CTT device fault model (the `level-dependent-faults` branch,
   based on MaxNVM chip measurements).
 - Repeat the LoRA runs with several training seeds and fault patterns.
