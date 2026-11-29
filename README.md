@@ -1,1 +1,123 @@
+# vit-lora-jax
 
+**Fault-tolerant LoRA on a Vision Transformer, in JAX/Flax.**
+
+Can small low-rank adapters recover the accuracy a Vision Transformer loses when its
+weights are clustered into 4-bit codebooks and stored in faulty multi-level memory?
+This project ports the clustering → fault-injection → LoRA-recovery pipeline from
+[Fault-Tolerant-LoRA](https://github.com/RoroDev2023/Fault-Tolerant-LoRA) (Prof. Brandon
+Reagen's group, NYU), which studies ResNet-18, to a ViT trained from scratch on CIFAR-10,
+implemented in JAX and Flax NNX.
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/xoaryaa/vit-lora-jax/blob/main/vit_lora_jax.ipynb)
+
+## Key results
+
+| Model | CIFAR-10 test accuracy |
+| --- | ---: |
+| Clean FP32 ViT | 80.83% |
+| K=16 clustered, no faults | 79.49% |
+| Clustered + 50% adjacent-level faults (seed 132) | 73.86% |
+| Same faulty model + rank-4 LoRA (3.7% of parameters) | **80.10%** |
+
+- **The ViT is very robust to adjacent-level faults.** At a 1% fault rate it loses 0.03 pp
+  (within noise), while the lab's ResNet-18 loses 3.38 pp under the same fault model. Even
+  with half of all stored cells faulted, it loses only 6.1 pp.
+- **LoRA recovers about 95% of the fault damage at a 50% fault rate**, measured against a
+  fault-free clustered + LoRA control (80.42%).
+- **The controls separate the effects.** LoRA on the clean FP32 model gains nothing
+  (−0.02 pp), so the gains are not just extra training. LoRA on the fault-free clustered
+  model gains +0.93 pp, which is recovery of clustering error.
+
+## Method
+
+**Model.** ViT with 4×4 patches (64 tokens), width 192, 6 blocks, 3 heads, MLP width 384,
+and global average pooling (1,806,154 parameters). q, k and v are separate Linear layers so
+that each projection can be clustered and adapted on its own. Trained from scratch for
+30 epochs with AdamW (peak learning rate 1e-3, weight decay 0.05, warmup + cosine decay),
+batch size 256, and random flips plus reflect-padded random crops.
+
+**Clustering.** Per-matrix scalar K-means with K=16 (k-means++, 3 initializations), applied to
+all 38 Linear kernels: 1,780,608 weights, or 98.6% of parameters. Each codebook is sorted, so
+physical level *i* is the *i*-th smallest centroid. The positional embedding, LayerNorms and
+biases stay in FP32. This matches the lab repo's `cluster_tensor`.
+
+**Faults.** The lab's uniform static adjacent-level model. Each stored 4-bit index is one cell.
+Each cell is selected with probability *p* and moves ±1 level with equal probability, and
+selected boundary cells move inward. A pattern is generated once from a seed and applied to
+the clean encoding; it is not resampled during inference. The sweep uses the lab's rates
+(0–10%) plus stress-test rates (20–50%), with 5 patterns per nonzero rate (46 patterns in total).
+Patterns come from NumPy's generator, so they follow the same rules as the lab's PyTorch
+patterns but are not identical bit for bit.
+
+**LoRA.** Rank 4 and alpha 4 on all 38 Linear layers (66,280 adapter parameters). A is
+initialized with Kaiming-uniform and B with zeros. Training uses AdamW (learning rate 1e-3,
+weight decay 1e-4, cosine decay), global-norm gradient clipping at 1.0, 5 epochs, and batch
+size 128. The base weights are frozen, and an assertion checks after training that they are
+unchanged. The settings match the lab's ResNet-18 recovery run.
+
+## Results
+
+### Fault sweep (clustered model, no LoRA)
+
+| Fault rate *p* | Test accuracy (mean ± std, 5 patterns) | Drop from clustered |
+| ---: | ---: | ---: |
+| 0 | 79.49% | — |
+| 0.1% | 79.55 ± 0.04% | +0.06 pp |
+| 0.5% | 79.53 ± 0.07% | +0.04 pp |
+| 1% | 79.46 ± 0.11% | −0.03 pp |
+| 2% | 79.47 ± 0.05% | −0.02 pp |
+| 5% | 79.03 ± 0.24% | −0.46 pp |
+| 10% | 78.23 ± 0.48% | −1.26 pp |
+| 20% | 77.42 ± 0.60% | −2.07 pp |
+| 30% | 76.41 ± 0.68% | −3.08 pp |
+| 50% | 73.41 ± 1.06% | −6.08 pp |
+
+Rates above 10% are stress tests, not realistic operating points.
+
+### LoRA recovery
+
+| Run | Before | After LoRA | Change |
+| --- | ---: | ---: | ---: |
+| Clean FP32 (control 2) | 80.83% | 80.81% | −0.02 pp |
+| Clustered, *p* = 0 (control 1) | 79.49% | 80.42% | +0.93 pp |
+| Clustered, *p* = 10%, seed 102 | 78.45% | 80.36% | +1.91 pp |
+| Clustered, *p* = 50%, seed 132 | 73.86% | 80.10% | +6.24 pp |
+
+Each faulty run uses the first saved pattern at its rate, as the lab repo does, not the
+worst pattern. Raw numbers are in [`results/`](results/).
+
+## Caveats
+
+- Each LoRA condition uses one fault pattern and one training seed. Differences smaller than
+  about 0.3 pp are within noise.
+- Test accuracy is used to monitor training but not to tune hyperparameters or choose
+  epochs. There is no separate validation split.
+- The uniform fault model is a simplification, not a calibrated memory-device model.
+- Why the ViT is so robust has not been investigated yet. Neighbouring centroids being
+  close together and LayerNorm before each sublayer are hypotheses, not findings.
+
+## Reproduce
+
+Open the notebook in Colab with a T4 GPU runtime and run it from top to bottom. CIFAR-10 is
+loaded from Hugging Face (`uoft-cs/cifar10`). Checkpoints are written to Google Drive and are
+not committed.
+
+Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax ____ (fill in from
+`flax.__version__`), Optax 0.2.8.
+
+## Next steps
+
+- Fold the adapters into the base weights, apply INT8 post-training quantization, and
+  benchmark latency with the adapters merged and unmerged.
+- Add the lab's level-dependent CTT device fault model (the `level-dependent-faults` branch,
+  based on MaxNVM chip measurements).
+- Repeat the LoRA runs with several training seeds and fault patterns.
+- Measure how much each fault perturbs the weights, to explain the robustness difference
+  from ResNet-18.
+
+## Acknowledgments
+
+The pipeline design, fault model and LoRA settings follow
+[Fault-Tolerant-LoRA](https://github.com/RoroDev2023/Fault-Tolerant-LoRA) from Prof. Brandon
+Reagen's group at NYU. The ResNet-18 comparison numbers come from that repository's README.
