@@ -151,6 +151,16 @@ not committed.
 Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax ____ (fill in from
 `flax.__version__`), Optax 0.2.8.
 
+## Tests
+
+The fault model is also in `vit_lora_jax/faults.py` and needs only NumPy, so it can be
+tested without a GPU:
+
+```bash
+pip install numpy pytest
+python -m pytest
+```
+
 ## Next steps
 
 - Profile the unmerged-adapter overhead to test the memory-traffic and kernel-launch

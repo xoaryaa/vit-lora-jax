@@ -1,0 +1,23 @@
+# Roadmap
+
+Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU run.
+
+## Code structure
+- [x] Move the fault model into `vit_lora_jax/faults.py`, with unit tests
+- [ ] Move K-means clustering and decoding into `vit_lora_jax/clustering.py`, with tests
+- [ ] Move the ViT model into `vit_lora_jax/model.py`
+- [ ] Move LoRA (`LoRALinear`, `attach_lora`, folding) into `vit_lora_jax/lora.py`
+- [ ] Move INT8 weight-only quantization into `vit_lora_jax/quant.py`, with tests
+- [ ] Add a CPU-only smoke test (tiny ViT, a few steps) for model + LoRA
+- [ ] Make the notebook import from the package instead of defining everything inline
+- [ ] Add `requirements.txt` and fill in the Flax version in the README
+
+## Results and docs
+- [ ] Script that plots the fault sweep (accuracy vs. fault rate) from `results/fault_sweep.json`
+- [ ] Script that rebuilds the README result tables from `results/*.json`
+
+## Experiments
+- [ ] Profile unmerged-adapter overhead on the T4 *(needs Colab)*
+- [ ] Level-dependent CTT fault model from the lab branch
+- [ ] Repeat LoRA runs over several training seeds and fault patterns *(needs Colab)*
+- [ ] Measure per-layer weight perturbation from faults
