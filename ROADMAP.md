@@ -4,7 +4,7 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 
 ## Code structure
 - [x] Move the fault model into `vit_lora_jax/faults.py`, with unit tests
-- [ ] Move K-means clustering and decoding into `vit_lora_jax/clustering.py`, with tests
+- [x] Move K-means clustering and decoding into `vit_lora_jax/clustering.py`, with tests
 - [ ] Move the ViT model into `vit_lora_jax/model.py`
 - [ ] Move LoRA (`LoRALinear`, `attach_lora`, folding) into `vit_lora_jax/lora.py`
 - [ ] Move INT8 weight-only quantization into `vit_lora_jax/quant.py`, with tests

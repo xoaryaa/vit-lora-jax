@@ -153,11 +153,12 @@ Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax ____ (fill i
 
 ## Tests
 
-The fault model is also in `vit_lora_jax/faults.py` and needs only NumPy, so it can be
-tested without a GPU:
+The fault model (`vit_lora_jax/faults.py`) and the K-means clustering and decoding
+(`vit_lora_jax/clustering.py`) are also in the package. They need only NumPy and
+scikit-learn, so they can be tested without a GPU:
 
 ```bash
-pip install numpy pytest
+pip install numpy scikit-learn pytest
 python -m pytest
 ```
 
