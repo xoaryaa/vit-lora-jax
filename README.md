@@ -154,16 +154,19 @@ Optax 0.2.8.
 ## Tests
 
 The fault model (`vit_lora_jax/faults.py`), the K-means clustering and decoding
-(`vit_lora_jax/clustering.py`) and the ViT (`vit_lora_jax/model.py`) are also in the
-package, and the tests run on CPU without a GPU:
+(`vit_lora_jax/clustering.py`), the ViT (`vit_lora_jax/model.py`) and the LoRA adapters
+and folding (`vit_lora_jax/lora.py`) are also in the package, and the tests run on CPU
+without a GPU:
 
 ```bash
 pip install -r requirements.txt
 python -m pytest
 ```
 
-The fault and clustering tests need only NumPy and scikit-learn. The model tests are
-skipped if Flax is not installed.
+The fault and clustering tests need only NumPy and scikit-learn. The model and LoRA tests
+are skipped if Flax is not installed. The LoRA tests check that fresh adapters leave the
+output unchanged, that folding matches the unmerged model, that only B receives a gradient
+at initialization, and that an optimizer step leaves the base weights untouched.
 
 ## Next steps
 
