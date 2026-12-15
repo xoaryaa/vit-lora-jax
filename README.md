@@ -148,8 +148,8 @@ Open the notebook in Colab with a T4 GPU runtime and run it from top to bottom. 
 loaded from Hugging Face (`uoft-cs/cifar10`). Checkpoints are written to Google Drive and are
 not committed.
 
-Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax ____ (fill in from
-`flax.__version__`), Optax 0.2.8.
+Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax 0.12.12,
+Optax 0.2.8.
 
 ## Tests
 
@@ -158,7 +158,7 @@ The fault model (`vit_lora_jax/faults.py`), the K-means clustering and decoding
 package, and the tests run on CPU without a GPU:
 
 ```bash
-pip install numpy scikit-learn pytest "jax[cpu]" flax
+pip install -r requirements.txt
 python -m pytest
 ```
 

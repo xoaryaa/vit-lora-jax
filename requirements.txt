@@ -1,0 +1,9 @@
+# Versions used for the reported Colab runs: JAX 0.11.1, Flax 0.12.12, Optax 0.2.8.
+# Plain `jax` installs the CPU build, which is enough for the tests. On a GPU runtime,
+# install `jax[cuda12]` instead.
+numpy
+scikit-learn
+jax>=0.11.1
+flax>=0.12.12
+optax>=0.2.8
+pytest
