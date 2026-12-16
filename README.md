@@ -127,6 +127,9 @@ doing almost no arithmetic. This has not been profiled yet.
 
 Storage is the logical size: 4-bit indices, FP32 codebooks, INT8 values with FP32 scales,
 FP32 adapters, and the parameters that stay in FP32. It does not include file overhead.
+`vit_lora_jax.quant.storage_breakdown` computes these sizes from the parameter shapes, and a
+test checks them against this table. The per-channel INT8 scales take 33 KB (8,266 scales);
+one scale per tensor would bring the INT8 row down to 1.88 MB.
 Latency is FP32 compute in every row: the clustered weights are decoded to FP32, and INT8
 is fake-quantized, so the INT8 row shows accuracy, not INT8 speed. Folding only applies when
 the stored weights can be rewritten. In the faulty-memory setting the lab repo targets,
@@ -154,19 +157,23 @@ Optax 0.2.8.
 ## Tests
 
 The fault model (`vit_lora_jax/faults.py`), the K-means clustering and decoding
-(`vit_lora_jax/clustering.py`), the ViT (`vit_lora_jax/model.py`) and the LoRA adapters
-and folding (`vit_lora_jax/lora.py`) are also in the package, and the tests run on CPU
-without a GPU:
+(`vit_lora_jax/clustering.py`), the ViT (`vit_lora_jax/model.py`), the LoRA adapters
+and folding (`vit_lora_jax/lora.py`) and the INT8 quantization and storage accounting
+(`vit_lora_jax/quant.py`) are also in the package, and the tests run on CPU without a GPU:
 
 ```bash
 pip install -r requirements.txt
 python -m pytest
 ```
 
-The fault and clustering tests need only NumPy and scikit-learn. The model and LoRA tests
+The fault, clustering and quantization tests need only NumPy and scikit-learn. The model and LoRA tests
 are skipped if Flax is not installed. The LoRA tests check that fresh adapters leave the
 output unchanged, that folding matches the unmerged model, that only B receives a gradient
-at initialization, and that an optimizer step leaves the base weights untouched.
+at initialization, and that an optimizer step leaves the base weights untouched. The
+quantization tests check that the INT8 rounding error is at most half a step, that the
+codes are odd-symmetric and never use -128, that re-quantizing is a no-op, and that a
+single outlier channel zeroes every other channel under per-tensor scales but not under
+per-channel scales.
 
 ## Next steps
 

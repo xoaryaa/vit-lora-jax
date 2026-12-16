@@ -7,7 +7,7 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [x] Move K-means clustering and decoding into `vit_lora_jax/clustering.py`, with tests
 - [x] Move the ViT model into `vit_lora_jax/model.py`, with tests
 - [x] Move LoRA (`LoRALinear`, `attach_lora`, folding) into `vit_lora_jax/lora.py`, with tests
-- [ ] Move INT8 weight-only quantization into `vit_lora_jax/quant.py`, with tests
+- [x] Move INT8 weight-only quantization into `vit_lora_jax/quant.py`, with tests and storage accounting
 - [ ] Add a CPU-only smoke test (tiny ViT, a few steps) for model + LoRA
 - [ ] Make the notebook import from the package instead of defining everything inline
 - [x] Add `requirements.txt` and fill in the Flax version in the README
