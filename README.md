@@ -175,6 +175,15 @@ codes are odd-symmetric and never use -128, that re-quantizing is a no-op, and t
 single outlier channel zeroes every other channel under per-tensor scales but not under
 per-channel scales.
 
+`tests/test_pipeline_smoke.py` runs the whole pipeline end to end on a tiny ViT in a few
+seconds on CPU: train, cluster, inject a 50% fault pattern, train LoRA with the notebook's
+optimizer chain under `nnx.jit`, and fold. The task is synthetic (the label is which
+quadrant of a noise image is brightened), so it needs no dataset download. It checks that
+the faults hurt and LoRA recovers most of the loss, that fresh adapters reproduce the faulty
+model exactly, that after training every frozen kernel still holds only its codebook values
+(the stored cells are never rewritten), and that folding the trained adapters matches the
+unmerged model.
+
 ## Next steps
 
 - Profile the unmerged-adapter overhead to test the memory-traffic and kernel-launch
