@@ -17,7 +17,8 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [ ] Script that rebuilds the README result tables from `results/*.json`
 
 ## Experiments
-- [ ] Profile unmerged-adapter overhead on the T4 *(needs Colab)*
+- [x] Count FLOPs and bytes moved by unmerged adapters, with a T4 roofline bound (`vit_lora_jax/cost.py`)
+- [ ] Profile unmerged-adapter overhead on the T4, and time rank 4 vs. rank 16, to test that estimate *(needs Colab)*
 - [ ] Level-dependent CTT fault model from the lab branch
 - [ ] Repeat LoRA runs over several training seeds and fault patterns *(needs Colab)*
 - [ ] Measure per-layer weight perturbation from faults

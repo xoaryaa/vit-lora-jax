@@ -115,9 +115,32 @@ rounds is in brackets.
 | LoRA, unmerged | 1.714 ms [1.701–2.682] (+69%) | 45.29 ms [43.25–48.78] (+27%) |
 | LoRA, folded | 1.006 ms [0.998–1.240] | 35.00 ms [33.66–37.31] |
 
-The adapters add less than 4% to the FLOPs but 27–69% to the latency. A likely explanation is
-that each rank-4 branch adds kernel launches and has to read the full activation tensor while
-doing almost no arithmetic. This has not been profiled yet.
+The adapters add less than 4% to the FLOPs but 27–69% to the latency.
+`python -m vit_lora_jax.cost` counts FLOPs and bytes moved for every matmul and applies a
+roofline bound with the T4's datasheet peaks (8.1 TFLOP/s, 320 GB/s, so an operation needs
+about 25 FLOP/byte to be compute-bound). For one 192×192 layer at batch 256:
+
+| Matmul | MFLOP | MB moved | FLOP/byte | Limited by |
+| --- | ---: | ---: | ---: | --- |
+| Base, x·W | 1208.0 | 25.3 | 47.7 | compute |
+| Adapter, x·A | 25.2 | 12.8 | 2.0 | memory |
+| Adapter, z·B | 25.2 | 12.8 | 2.0 | memory |
+
+Each half of the adapter does 2% of the base layer's arithmetic but moves half as many bytes,
+because it still has to read or write a full-width activation. Over the whole model at
+batch 256, the adapters add 3.6% to the FLOPs and 107% to the matmul traffic (177% if XLA does
+not fuse the sum into the base layer). The two batch sizes then look like different problems:
+
+- **Batch 256: memory traffic is large enough to matter.** Moving the extra 1.6–2.7 GB takes
+  at least 5.1–8.5 ms at peak bandwidth, which is 54–89% of the measured gap.
+- **Batch 1: memory traffic is far too small.** At peak bandwidth, the extra 7–11 MB accounts
+  for only 3–5% of the gap. That points to fixed per-operation cost, such as launching up to
+  76 extra matmuls.
+
+The same count predicts that rank is nearly free at batch 256: going from rank 4 to rank 16
+raises the adapter FLOPs from 3.6% to 13.8% but the traffic by only 4%. These are lower bounds
+from datasheet peaks, not a profile. The base model itself runs 4.1× slower than its own bound
+at batch 256, so the percentages show what is plausible, not a breakdown of where time goes.
 
 | Deployment option | Weight storage | Latency (batch 256) | Accuracy at 50% faults |
 | --- | ---: | ---: | ---: |
@@ -175,6 +198,9 @@ codes are odd-symmetric and never use -128, that re-quantizing is a no-op, and t
 single outlier channel zeroes every other channel under per-tensor scales but not under
 per-channel scales.
 
+The cost tests check the FLOP and byte counts in `vit_lora_jax/cost.py` against every matmul
+in the jaxpr of the real model, with and without adapters.
+
 `tests/test_pipeline_smoke.py` runs the whole pipeline end to end on a tiny ViT in a few
 seconds on CPU: train, cluster, inject a 50% fault pattern, train LoRA with the notebook's
 optimizer chain under `nnx.jit`, and fold. The task is synthetic (the label is which
@@ -186,8 +212,8 @@ unmerged model.
 
 ## Next steps
 
-- Profile the unmerged-adapter overhead to test the memory-traffic and kernel-launch
-  explanation.
+- Profile the unmerged-adapter overhead, and time rank 4 against rank 16, to test the roofline
+  estimate (memory traffic at batch 256, per-operation cost at batch 1).
 - Add the lab's level-dependent CTT device fault model (the `level-dependent-faults` branch,
   based on MaxNVM chip measurements).
 - Repeat the LoRA runs with several training seeds and fault patterns.
