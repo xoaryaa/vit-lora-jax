@@ -77,6 +77,43 @@ unchanged. The settings match the lab's ResNet-18 recovery run.
 
 Rates above 10% are stress tests, not realistic operating points.
 
+### Why low fault rates cost almost nothing
+
+A fault moves a weight to the neighbouring centroid, one gap *g* away, so it adds *g*² of
+squared error. Clustering already added about *g*²/12 to every weight, the variance of
+rounding within a cell of width *g*. Faults therefore match the noise of clustering at about
+*p* = 1/12, or 8.3%, whatever the scale of the weights and almost whatever their distribution.
+The two noise energies simply add, because K-means puts each centroid at the mean of its cell.
+
+`python -m vit_lora_jax.perturb` computes this without sampling. For synthetic matrices clustered
+with K=16, as a fraction of ‖W‖²:
+
+| Weight distribution | Clustering | Faults, *p* = 1% | Faults, *p* = 10% | Break-even *p* |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform | 0.40% | 0.05% | 0.48% | 8.3% |
+| Normal | 0.96% | 0.11% | 1.08% | 8.9% |
+| Laplace | 1.62% | 0.19% | 1.91% | 8.5% |
+| Student t, 4 dof | 2.59% | 0.44% | 4.39% | 5.9% |
+
+So at *p* = 1% the faults add only about 12% to noise the clustered model already tolerates. If
+the accuracy drop were proportional to this noise, the 1.34 pp cost of clustering would predict
+the whole sweep as 1.34 × (1 + 12*p*), without using any faulted measurement:
+
+| Fault rate *p* | Noise vs. clustering alone | Predicted drop from FP32 | Measured |
+| ---: | ---: | ---: | ---: |
+| 1% | 1.12× | 1.50 pp | 1.37 pp |
+| 5% | 1.60× | 2.14 pp | 1.80 pp |
+| 10% | 2.20× | 2.95 pp | 2.60 pp |
+| 20% | 3.40× | 4.56 pp | 3.41 pp |
+| 50% | 7.00× | 9.38 pp | 7.42 pp |
+
+The prediction is always a little high, but within a factor of 1.4 across the sweep. It rests on
+one calibration point, so this is a consistency check, not a fitted law. It also narrows the
+ResNet-18 question: because the ratio does not depend on weight scale, a network clustered the
+same way sees a similar relative increase in noise at 1%. Its larger drop would then have to come
+from greater sensitivity to that noise, or from layers with heavy-tailed weights, where the outer
+centroids are far apart and each fault there costs much more.
+
 ### LoRA recovery
 
 | Run | Before | After LoRA | Change |
@@ -165,8 +202,9 @@ the adapters stay in a separate, reliable branch.
 - Test accuracy is used to monitor training but not to tune hyperparameters or choose
   epochs. There is no separate validation split.
 - The uniform fault model is a simplification, not a calibrated memory-device model.
-- Why the ViT is so robust has not been investigated yet. Neighbouring centroids being
-  close together and LayerNorm before each sublayer are hypotheses, not findings.
+- The noise analysis uses synthetic weight distributions and has not been run on the trained
+  layers yet. It explains the size of the faults, not why the ViT tolerates that much noise;
+  LayerNorm before each sublayer is a hypothesis, not a finding.
 
 ## Reproduce
 
@@ -201,6 +239,10 @@ per-channel scales.
 The cost tests check the FLOP and byte counts in `vit_lora_jax/cost.py` against every matmul
 in the jaxpr of the real model, with and without adapters.
 
+The perturbation tests check the closed-form fault energy in `vit_lora_jax/perturb.py` against
+the fault injector, and check that the 1/12 break-even rate is exact for uniform cells, holds
+within 15% for uniform, normal and Laplace weights, and drops when a matrix has an outlier.
+
 `tests/test_pipeline_smoke.py` runs the whole pipeline end to end on a tiny ViT in a few
 seconds on CPU: train, cluster, inject a 50% fault pattern, train LoRA with the notebook's
 optimizer chain under `nnx.jit`, and fold. The task is synthetic (the label is which
@@ -217,6 +259,6 @@ unmerged model.
 - Add the lab's level-dependent CTT device fault model (the `level-dependent-faults` branch,
   based on MaxNVM chip measurements).
 - Repeat the LoRA runs with several training seeds and fault patterns.
-- Measure how much each fault perturbs the weights, to explain the robustness difference
-  from ResNet-18.
+- Run the per-layer noise table on the trained ViT and the lab's ResNet-18, to see whether
+  heavy-tailed layers explain the robustness difference.
 

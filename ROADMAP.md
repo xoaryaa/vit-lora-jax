@@ -21,4 +21,5 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [ ] Profile unmerged-adapter overhead on the T4, and time rank 4 vs. rank 16, to test that estimate *(needs Colab)*
 - [ ] Level-dependent CTT fault model from the lab branch
 - [ ] Repeat LoRA runs over several training seeds and fault patterns *(needs Colab)*
-- [ ] Measure per-layer weight perturbation from faults
+- [x] Closed-form weight perturbation from faults vs. clustering, checked against the fault sweep (`vit_lora_jax/perturb.py`)
+- [ ] Run the per-layer perturbation table on the trained weights: `python -m vit_lora_jax.perturb vit_base.pkl encoding_k16.pkl` *(needs the Colab checkpoints on Drive)*
