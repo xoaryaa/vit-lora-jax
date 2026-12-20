@@ -114,6 +114,41 @@ same way sees a similar relative increase in noise at 1%. Its larger drop would 
 from greater sensitivity to that noise, or from layers with heavy-tailed weights, where the outer
 centroids are far apart and each fault there costs much more.
 
+### Can the codebook absorb the faults?
+
+K-means picks the best value for each level if every cell reads back as written. If the fault
+rate is known, but not which cells are faulty, the best value to decode for level *j* is the
+average weight among all cells that *read* as *j*, including those that were written as *j*−1 or
+*j*+1. `vit_lora_jax/codebook.py` computes this in closed form, with no sampling:
+
+- **Recentered** replaces only the 16 codebook values, so it works on cells already written.
+- **Fault-aware** also picks each weight's level to minimize its expected error after faults.
+  This is channel-optimized scalar quantization (Farvardin and Vaishampayan, 1987).
+
+Neither adds storage or inference time. `python -m vit_lora_jax.codebook` gives the change in
+total weight noise against the K-means codebook, as the mean and range over 5 synthetic
+matrices per row:
+
+| Weight distribution | Fault rate *p* | Recentered | Fault-aware |
+| --- | ---: | ---: | ---: |
+| Normal | 1% | −0.1% | −0.5% (−0.1 to −1.2) |
+| Normal | 10% | −1.1% (−0.9 to −1.1) | −3.3% (−2.6 to −4.3) |
+| Normal | 50% | −7.1% (−6.8 to −7.3) | −17.1% (−16.0 to −18.2) |
+| Student t, 4 dof | 1% | −0.3% (−0.1 to −0.6) | −1.7% (−0.4 to −5.3) |
+| Student t, 4 dof | 10% | −7.8% (−3.0 to −13.7) | −14.7% (−6.9 to −22.2) |
+| Student t, 4 dof | 50% | −27.5% (−17.2 to −39.6) | −39.1% (−27.2 to −50.7) |
+
+- **At realistic fault rates it is not worth doing for well-behaved weights.** With normal
+  weights at 1%, the fault-aware gain is no larger than the gain from running K-means for longer.
+- **It helps when the weights have heavy tails**, because the outer levels hold few cells. In one
+  Student t matrix at *p* = 10%, only 3 cells are written to the top level but 5.2 are expected
+  to read as it, so about half of those reads are faults from the level below. The best value to
+  decode drops from 25.2 to 18.0.
+- **It is a bet on the fault rate.** For normal weights, a codebook recentered for 50% faults
+  lowers the noise by 7% at 50% but raises it by 33% at 1%.
+
+This is noise in the weights, not accuracy. Accuracy on the trained ViT has not been measured.
+
 ### LoRA recovery
 
 | Run | Before | After LoRA | Change |
@@ -202,9 +237,9 @@ the adapters stay in a separate, reliable branch.
 - Test accuracy is used to monitor training but not to tune hyperparameters or choose
   epochs. There is no separate validation split.
 - The uniform fault model is a simplification, not a calibrated memory-device model.
-- The noise analysis uses synthetic weight distributions and has not been run on the trained
-  layers yet. It explains the size of the faults, not why the ViT tolerates that much noise;
-  LayerNorm before each sublayer is a hypothesis, not a finding.
+- The noise and codebook analyses use synthetic weight distributions and have not been run on the
+  trained layers yet. The noise analysis explains the size of the faults, not why the ViT
+  tolerates that much noise; LayerNorm before each sublayer is a hypothesis, not a finding.
 
 ## Reproduce
 
@@ -243,6 +278,11 @@ The perturbation tests check the closed-form fault energy in `vit_lora_jax/pertu
 the fault injector, and check that the 1/12 break-even rate is exact for uniform cells, holds
 within 15% for uniform, normal and Laplace weights, and drops when a matrix has an outlier.
 
+The codebook tests check the fault probabilities and the expected noise in
+`vit_lora_jax/codebook.py` against the fault injector, check that moving any recentered value
+raises the noise, and check that a codebook built for the wrong fault rate can be worse than
+K-means.
+
 `tests/test_pipeline_smoke.py` runs the whole pipeline end to end on a tiny ViT in a few
 seconds on CPU: train, cluster, inject a 50% fault pattern, train LoRA with the notebook's
 optimizer chain under `nnx.jit`, and fold. The task is synthetic (the label is which
@@ -261,4 +301,6 @@ unmerged model.
 - Repeat the LoRA runs with several training seeds and fault patterns.
 - Run the per-layer noise table on the trained ViT and the lab's ResNet-18, to see whether
   heavy-tailed layers explain the robustness difference.
+- Rerun the fault sweep with recentered codebooks, using the same saved encoding and patterns, to
+  see whether lower weight noise gives higher accuracy.
 
