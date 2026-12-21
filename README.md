@@ -161,6 +161,43 @@ This is noise in the weights, not accuracy. Accuracy on the trained ViT has not 
 Each faulty run uses the first saved pattern at its rate, as the lab repo does, not the
 worst pattern. Raw numbers are in [`results/`](results/).
 
+### Does LoRA repair the weights?
+
+It cannot, at least not by much. Fault noise is close to random, so it has full rank, and by
+Eckart-Young the best rank-*r* adapter removes only its *r* largest singular values. For random
+noise that is about *r*(√m + √n)²/(mn) of the energy, or 8% for a 192×192 layer at rank 4.
+Removing half would take rank 35. So what do the adapters do instead?
+
+`python -m vit_lora_jax.repair` compares trained LoRA with two adapters of the same rank that are
+optimal in closed form: the one that brings the stored weights nearest to the FP32 weights, and
+the one that brings each layer's outputs nearest, given the inputs that layer sees. It runs on
+CPU with a two-block ViT that has this model's layer sizes, trained on 8×8 scikit-learn digits
+(clean accuracy 94.0%). The codebooks have only K=4 levels, because at K=16 the faults cost this
+small task less than 1 pp. Rank 4, *p* = 50%, mean and range over 3 trained models with 2 fault
+patterns each:
+
+| Adapter | Test accuracy | Weight noise left | Layer output error left |
+| --- | ---: | ---: | ---: |
+| None | 21.6% (14.3–27.8) | 100% | 100% |
+| Nearest weights | 25.5% (14.7–32.6) | 90.7% | 82.8% |
+| Nearest outputs | 70.4% (58.6–77.1) | 93.7% | 34.2% |
+| Trained LoRA | **92.6%** (90.7–94.2) | 100.3% | 95.8% |
+
+- **Repairing the weights helps little.** Even the optimal repair leaves 91% of the noise.
+- **Repairing the outputs helps a lot, at the same rank.** Each layer's inputs mostly lie in a few
+  directions (the top 4 hold 38–100% of their energy), so fixing the noise only along those removes
+  two thirds of the output error. This uses unlabelled data and no gradients, but it needs the
+  original weights and a readback of the faulty cells, which LoRA training does not.
+- **Trained LoRA does neither, and does best.** The weights stay as far from the originals as
+  before, and the outputs of the individual layers almost as far. It lowers the loss of the whole network
+  with an adapter that has 0.7% of the noise's energy. That is compensation, not repair. It is not
+  just extra training either: the same LoRA run on the clean models gains only 0.6 pp.
+
+The accuracies depend on the trained model, and shift by a few points between JAX versions (these
+are from JAX 0.12.1 on CPU). The order of the four rows and the noise fractions do not.
+This shows a mechanism on a toy task. The same measurement on the CIFAR-10 adapters has not been
+made yet.
+
 ### Deployment: folding, INT8 and latency
 
 The adapters trained at *p* = 50% (seed 132) were folded into the base weights
@@ -240,6 +277,9 @@ the adapters stay in a separate, reliable branch.
 - The noise and codebook analyses use synthetic weight distributions and have not been run on the
   trained layers yet. The noise analysis explains the size of the faults, not why the ViT
   tolerates that much noise; LayerNorm before each sublayer is a hypothesis, not a finding.
+- The repair comparison uses a toy task (497 test images, K=4), and digits have
+  simpler inputs than CIFAR-10, which favours the nearest-outputs adapter. Its accuracies do not
+  carry over to the CIFAR-10 model.
 
 ## Reproduce
 
@@ -283,6 +323,10 @@ The codebook tests check the fault probabilities and the expected noise in
 raises the noise, and check that a codebook built for the wrong fault rate can be worse than
 K-means.
 
+The repair tests check that both closed-form adapters in `vit_lora_jax/repair.py` reach the
+Eckart-Young bound, that each one wins only at its own goal, that they coincide when the inputs
+have no preferred direction, and that real fault noise is as hard to compress as random noise.
+
 `tests/test_pipeline_smoke.py` runs the whole pipeline end to end on a tiny ViT in a few
 seconds on CPU: train, cluster, inject a 50% fault pattern, train LoRA with the notebook's
 optimizer chain under `nnx.jit`, and fold. The task is synthetic (the label is which
@@ -301,6 +345,8 @@ unmerged model.
 - Repeat the LoRA runs with several training seeds and fault patterns.
 - Run the per-layer noise table on the trained ViT and the lab's ResNet-18, to see whether
   heavy-tailed layers explain the robustness difference.
+- Measure the weight noise and layer output error left by the CIFAR-10 adapters, and try the
+  nearest-outputs adapter on the faulty CIFAR-10 model, alone and as a starting point for LoRA.
 - Rerun the fault sweep with recentered codebooks, using the same saved encoding and patterns, to
   see whether lower weight noise gives higher accuracy.
 
