@@ -14,7 +14,7 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 
 ## Results and docs
 - [ ] Script that plots the fault sweep (accuracy vs. fault rate) from `results/fault_sweep.json`
-- [ ] Script that rebuilds the README result tables from `results/*.json`
+- [x] Script that rebuilds the README result tables from `results/*.json`, with a test that fails if they drift (`vit_lora_jax/report.py`)
 
 ## Experiments
 - [x] Count FLOPs and bytes moved by unmerged adapters, with a T4 roofline bound (`vit_lora_jax/cost.py`)
