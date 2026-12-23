@@ -7,4 +7,5 @@ scikit-learn
 jax>=0.11.1,<0.12.2
 flax>=0.12.12
 optax>=0.2.8
+matplotlib  # only for vit_lora_jax.plot
 pytest

@@ -13,7 +13,7 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [x] Add `requirements.txt` and fill in the Flax version in the README
 
 ## Results and docs
-- [ ] Script that plots the fault sweep (accuracy vs. fault rate) from `results/fault_sweep.json`
+- [x] Script that plots the fault sweep (accuracy vs. fault rate) from `results/fault_sweep.json`, with the noise-model prediction and LoRA recovery (`vit_lora_jax/plot.py`)
 - [x] Script that rebuilds the README result tables from `results/*.json`, with a test that fails if they drift (`vit_lora_jax/report.py`)
 
 ## Experiments
