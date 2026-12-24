@@ -168,6 +168,46 @@ matrices per row:
 
 This is noise in the weights, not accuracy. Accuracy on the trained ViT has not been measured.
 
+### Which levels fail matters more than how many
+
+The fault model above gives every level the same fault rate. In a real multi-level memory the
+rate can depend on the level, and drift can push cells one way. `vit_lora_jax/levels.py` takes
+any per-level channel (the probability that a cell written at level *i* reads as level *j*),
+draws fault patterns from it in the same format, and splits the noise in closed form. With a
+K-means codebook, clustering and fault noise still add for any such channel.
+
+A fault costs the squared gap to the level it lands on, and K-means spaces the outer levels
+widely because few weights live there. So under uniform faults, as computed by
+`python -m vit_lora_jax.levels` (mean over 5 synthetic 192×384 matrices, K=16):
+
+| Weight distribution | Outermost levels | Share of cells | Share of fault noise |
+| --- | ---: | ---: | ---: |
+| Normal | 1 at each end | 1.62% | 6.9% |
+| Normal | 2 at each end | 6.57% | 22.2% |
+| Student t, 4 dof | 1 at each end | 0.08% | 3.6% |
+| Student t, 4 dof | 2 at each end | 0.64% | 26.8% |
+| Student t, 4 dof | 3 at each end | 2.82% | 42.0% |
+
+Keeping the outer levels in reliable storage is therefore cheap protection: for heavy-tailed
+weights, 0.64% of the cells carry over a quarter of the fault noise. The same effect works the
+other way when the device is the problem. At the same mean fault rate of 1% of cells:
+
+| Fault profile | Normal | Student t, 4 dof |
+| --- | ---: | ---: |
+| Uniform (the model above) | 1.00× | 1.00× |
+| Outer 4 levels fault 10× as often | 1.89× | 3.23× (2.79–4.14) |
+| Inner 12 levels fault 10× as often | 0.85× | 0.76× |
+| Downward drift | 0.97× | 0.99× (0.78–1.13) |
+| Drift toward the middle level | 0.89× | 0.66× |
+
+So a fault model calibrated only by its average rate can be off by a factor of three in the
+noise it predicts. Drift, perhaps surprisingly, behaves like random faults: when every faulty cell
+moves the same way with rate *r*, the predictable bias is exactly a fraction *r* of the fault
+noise, so at 1% almost all of it is still random, and a recentered codebook takes back only
+0.2–0.6% of it on average. Only the outer-levels profile gives recentering anything to work with (−8.6% for
+Student t weights). These are synthetic weights; the level error rates of the lab's CTT device
+model still have to be plugged in.
+
 ### LoRA recovery
 
 <!-- report:lora_recovery -->
@@ -297,7 +337,7 @@ the adapters stay in a separate, reliable branch.
 - Test accuracy is used to monitor training but not to tune hyperparameters or choose
   epochs. There is no separate validation split.
 - The uniform fault model is a simplification, not a calibrated memory-device model.
-- The noise and codebook analyses use synthetic weight distributions and have not been run on the
+- The noise, codebook and level-profile analyses use synthetic weight distributions and have not been run on the
   trained layers yet. The noise analysis explains the size of the faults, not why the ViT
   tolerates that much noise; LayerNorm before each sublayer is a hypothesis, not a finding.
 - The repair comparison uses a toy task (497 test images, K=4), and digits have
@@ -346,6 +386,11 @@ The codebook tests check the fault probabilities and the expected noise in
 raises the noise, and check that a codebook built for the wrong fault rate can be worse than
 K-means.
 
+The level tests check that the uniform profile in `vit_lora_jax/levels.py` reproduces the existing
+fault model, that the sampler follows any channel and never makes an impossible move, that
+clustering and fault noise add for every profile, that the closed-form bias and noise match
+injected faults, and that one-way drift has a bias share equal to its rate.
+
 The repair tests check that both closed-form adapters in `vit_lora_jax/repair.py` reach the
 Eckart-Young bound, that each one wins only at its own goal, that they coincide when the inputs
 have no preferred direction, and that real fault noise is as hard to compress as random noise.
@@ -373,8 +418,9 @@ unmerged model.
 
 - Profile the unmerged-adapter overhead, and time rank 4 against rank 16, to test the roofline
   estimate (memory traffic at batch 256, per-operation cost at batch 1).
-- Add the lab's level-dependent CTT device fault model (the `level-dependent-faults` branch,
-  based on MaxNVM chip measurements).
+- Plug the level error rates of the lab's CTT device model (the `level-dependent-faults` branch,
+  based on MaxNVM chip measurements) into `vit_lora_jax/levels.py`, and rerun the fault sweep
+  with them.
 - Repeat the LoRA runs with several training seeds and fault patterns.
 - Run the per-layer noise table on the trained ViT and the lab's ResNet-18, to see whether
   heavy-tailed layers explain the robustness difference.

@@ -19,8 +19,10 @@ to use it, both with the same 4-bit cells, the same K codebook entries and no ru
   with the new indices.
 
 This is channel-optimized scalar quantization (Farvardin and Vaishampayan, 1987), with the
-fault model of ``faults.py`` as the channel. It lowers noise in the weights; whether that
-shows up as accuracy has to be measured on the trained model.
+fault model of ``faults.py`` as the channel. Every function that takes a fault rate ``p`` also
+takes a K x K channel matrix in its place, such as a level-dependent one from ``levels.py``.
+It lowers noise in the weights; whether that shows up as accuracy has to be measured on the
+trained model.
 """
 
 import numpy as np
@@ -39,6 +41,18 @@ def transition_matrix(k, p):
     return t
 
 
+def channel(k, p):
+    """The K x K channel for ``p``: a fault rate, or already a channel matrix (checked)."""
+    if np.ndim(p) == 0:
+        return transition_matrix(k, p)
+    t = np.asarray(p, dtype=np.float64)
+    if t.shape != (k, k):
+        raise ValueError(f"channel must be {k}x{k}, got {t.shape}")
+    if (t < 0).any() or not np.allclose(t.sum(axis=1), 1):
+        raise ValueError("channel rows must be probabilities that sum to 1")
+    return t
+
+
 def _level_stats(w, indices, k):
     """Number and sum of the clean weights written to each level."""
     idx = np.ravel(indices)
@@ -54,7 +68,7 @@ def expected_noise(w, codebook, indices, p):
     has to be kept.
     """
     c = np.asarray(codebook, dtype=np.float64)
-    t = transition_matrix(len(c), p)
+    t = channel(len(c), p)
     n, s = _level_stats(w, indices, len(c))
     total = np.sum(np.asarray(w, dtype=np.float64) ** 2)
     return (total - 2 * s @ (t @ c) + n @ (t @ c ** 2)) / total
@@ -65,7 +79,7 @@ def recenter(w, codebook, indices, p):
 
     A level that can never be read keeps its old value.
     """
-    t = transition_matrix(len(codebook), p)
+    t = channel(len(codebook), p)
     n, s = _level_stats(w, indices, len(codebook))
     mass = n @ t
     out = np.array(codebook, dtype=np.float64)
@@ -83,7 +97,7 @@ def recenter_encoding(params, encoding, p):
 def assign(w, codebook, p):
     """Level of each weight that minimises its expected squared error after faults."""
     c = np.asarray(codebook, dtype=np.float64)
-    t = transition_matrix(len(c), p)
+    t = channel(len(c), p)
     # E[(c_read - w)^2 | written i] = w^2 - 2 w E[c_read | i] + E[c_read^2 | i]
     cost = t @ c ** 2 - 2 * np.ravel(w).astype(np.float64)[:, None] * (t @ c)
     return cost.argmin(axis=1).astype(np.uint8).reshape(np.shape(w))

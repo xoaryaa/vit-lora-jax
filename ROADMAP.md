@@ -19,7 +19,8 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 ## Experiments
 - [x] Count FLOPs and bytes moved by unmerged adapters, with a T4 roofline bound (`vit_lora_jax/cost.py`)
 - [ ] Profile unmerged-adapter overhead on the T4, and time rank 4 vs. rank 16, to test that estimate *(needs Colab)*
-- [ ] Level-dependent CTT fault model from the lab branch
+- [x] Level-dependent fault channels: sampler, closed-form bias and noise, and how much the per-level profile matters at a fixed fault rate (`vit_lora_jax/levels.py`)
+- [ ] Fill in the CTT level error rates from the lab's `level-dependent-faults` branch and rerun the fault sweep with `generate_channel_pattern` *(needs the lab branch's rates; the sweep needs Colab)*
 - [ ] Repeat LoRA runs over several training seeds and fault patterns *(needs Colab)*
 - [x] Closed-form weight perturbation from faults vs. clustering, checked against the fault sweep (`vit_lora_jax/perturb.py`)
 - [ ] Run the per-layer perturbation table on the trained weights: `python -m vit_lora_jax.perturb vit_base.pkl encoding_k16.pkl` *(needs the Colab checkpoints on Drive)*
