@@ -208,6 +208,55 @@ noise, so at 1% almost all of it is still random, and a recentered codebook take
 Student t weights). These are synthetic weights; the level error rates of the lab's CTT device
 model still have to be plugged in.
 
+### What if the indices are stored as bits?
+
+Everything above assumes one multi-level cell per weight, where a fault moves one level. If the
+same 4-bit index sits in four ordinary one-bit cells (SRAM, DRAM, SLC flash), each bit flips on
+its own, and a flip of the top bit moves the index by up to 8 levels. How far depends on which bit
+pattern stores which level. `vit_lora_jax/bitflips.py` builds the 16×16 channel for any such
+mapping, so the closed-form noise of `levels.py` applies unchanged, and compares three:
+natural **binary**, **Gray** (neighbouring levels differ in one bit, the usual choice for MLC),
+and **folded** sign-magnitude (the top bit picks the half of the sorted codebook, the low bits count
+outward from the middle). `python -m vit_lora_jax.bitflips` gives, for 5 synthetic 192×384
+matrices per row with K=16, the error rate at which faults add as much noise as clustering:
+
+| Weight distribution | Level faults, per cell | Bit flips, binary | Gray | Folded |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform | 8.33% | 0.097% | 0.075% | 0.079% |
+| Normal | 8.91% | 0.114% | 0.133% | 0.149% |
+| Laplace | 8.71% | 0.082% | 0.111% | 0.164% |
+| Student t, 4 dof | 7.11% | 0.032% | 0.045% | 0.096% |
+
+So the same clustered weights need 50–220× lower raw error rates in bit cells than in
+multi-level cells, depending on the mapping, even though one weight now spans four cells and so reads wrong about 4× as
+often; most of the gap is the size of each error. For equal gaps *g*, a flip of bit *b* always costs
+4^*b* *g*², so the four bits together cost 85*g*² against *g*² for a level fault.
+
+Which mapping is best depends on the weights. Noise against binary, and the share carried by the
+top bit, as the mean over the 5 matrices (with the range where it is wide):
+
+| Weight distribution | Gray | Folded | Best found by swap search | Top bit's share: binary / Gray / folded |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform | 1.29× | 1.22× | 1.00× | 76% / 76% / 80% |
+| Normal | 0.86× | 0.77× | 0.77× | 71% / 56% / 62% |
+| Laplace | 0.74× | 0.50× | 0.48× | 72% / 29% / 43% |
+| Student t, 4 dof | 0.72× | 0.32× (0.26–0.41) | 0.26× (0.18–0.38) | 74% / 9% / 19% |
+
+- **For uniform levels, natural binary is optimal** among all 16! mappings (Crimmins et al.,
+  1969; the tests check all 8! mappings of a 3-bit codebook), and no pairwise swap improves on it.
+- **K-means codebooks of bell-shaped weights break that.** The middle levels are close together and
+  hold most weights, so a code whose top bit mirrors level *i* to 15−*i* turns a small weight into a
+  small weight of opposite sign. Folded cuts the noise by 23% for normal weights and 68% for
+  Student t weights, at no cost in storage, and is close to the best mapping the search finds.
+- **"Protect the MSB" is a rule about binary, not about bits.** Under binary the top bit carries
+  71–76% of the noise for every distribution. Under Gray or folded with Student t weights it carries 9–19%,
+  and the bit below it carries most. Unequal error protection, such as ECC or more reliable cells
+  for some bits, has to be aimed using the mapping that is actually stored.
+
+Gray is still right for multi-level cells, where a level fault is then a single bit error; it is a
+poor choice once the bits fail independently. This is weight noise on synthetic matrices, like the
+sections above.
+
 ### LoRA recovery
 
 <!-- report:lora_recovery -->
@@ -337,7 +386,7 @@ the adapters stay in a separate, reliable branch.
 - Test accuracy is used to monitor training but not to tune hyperparameters or choose
   epochs. There is no separate validation split.
 - The uniform fault model is a simplification, not a calibrated memory-device model.
-- The noise, codebook and level-profile analyses use synthetic weight distributions and have not been run on the
+- The noise, codebook, level-profile and bit-flip analyses use synthetic weight distributions and have not been run on the
   trained layers yet. The noise analysis explains the size of the faults, not why the ViT
   tolerates that much noise; LayerNorm before each sublayer is a hypothesis, not a finding.
 - The repair comparison uses a toy task (497 test images, K=4), and digits have
@@ -391,6 +440,12 @@ fault model, that the sampler follows any channel and never makes an impossible 
 clustering and fault noise add for every profile, that the closed-form bias and noise match
 injected faults, and that one-way drift has a bias share equal to its rate.
 
+The bit-flip tests check the channels in `vit_lora_jax/bitflips.py` by hand and against flips
+sampled on the stored words, check that the closed-form noise matches injected flips and that
+protecting a bit removes exactly its term, check by brute force over all 8! mappings that natural
+binary is optimal for a uniform codebook, and check that heavy tails make the folded code better
+and move the costliest bit away from the top.
+
 The repair tests check that both closed-form adapters in `vit_lora_jax/repair.py` reach the
 Eckart-Young bound, that each one wins only at its own goal, that they coincide when the inputs
 have no preferred direction, and that real fault noise is as hard to compress as random noise.
@@ -426,6 +481,8 @@ unmerged model.
   heavy-tailed layers explain the robustness difference.
 - Measure the weight noise and layer output error left by the CIFAR-10 adapters, and try the
   nearest-outputs adapter on the faulty CIFAR-10 model, alone and as a starting point for LoRA.
+- Inject bit flips into the trained ViT with each mapping (`bitflips.flip_bits`), to see whether
+  the folded code's lower weight noise shows up as accuracy.
 - Rerun the fault sweep with recentered codebooks, using the same saved encoding and patterns, to
   see whether lower weight noise gives higher accuracy.
 

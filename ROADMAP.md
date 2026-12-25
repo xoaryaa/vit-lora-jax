@@ -25,6 +25,8 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [x] Closed-form weight perturbation from faults vs. clustering, checked against the fault sweep (`vit_lora_jax/perturb.py`)
 - [ ] Run the per-layer perturbation table on the trained weights: `python -m vit_lora_jax.perturb vit_base.pkl encoding_k16.pkl` *(needs the Colab checkpoints on Drive)*
 - [x] Fault-aware codebooks: best decode values and levels for a known fault rate (`vit_lora_jax/codebook.py`)
+- [x] Bit flips in one-bit cells instead of level faults: binary, Gray and folded index mappings, which bit to protect, and a swap search for the best mapping (`vit_lora_jax/bitflips.py`)
+- [ ] Sweep bit error rates on the trained ViT with each mapping, using `bitflips.flip_bits` on the saved encoding *(needs Colab)*
 - [ ] Rerun the fault sweep with `recenter_encoding` on the saved encoding and patterns, to see whether lower weight noise gives higher accuracy *(needs Colab)*
 - [x] Compare trained LoRA with the best closed-form rank-r repair of the weights and of the layer outputs (`vit_lora_jax/repair.py`)
 - [ ] Run `noise_left` on the CIFAR-10 adapters, and try `repair(..., moments)` on the faulty CIFAR-10 model, alone and as a LoRA starting point *(needs Colab)*
