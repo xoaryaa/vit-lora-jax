@@ -15,8 +15,8 @@ stay in FP32, the same split as the clustering in ``clustering.py``. ``quantize_
 fake-quantizes (stores W_hat in FP32), so it measures the accuracy of INT8 weights, not
 INT8 speed.
 
-``quantize_params`` is the notebook's ``quantize_int8`` (cell 22), moved here so it can be
-tested without a GPU. ``storage_breakdown`` computes the logical weight sizes in the
+``quantize_params`` was the notebook's inline ``quantize_int8``; the notebook now imports it
+(cell 22). ``storage_breakdown`` computes the logical weight sizes in the
 README's deployment table from the parameter shapes.
 """
 

@@ -7,8 +7,8 @@ it one level up or down with equal probability; cells at the lowest or highest l
 can only move inward. A pattern is drawn once from a seed and applied to the clean
 encoding, so the same faults are seen on every inference (static, not resampled).
 
-This is the same code as the notebook (cells 13-14), moved here so it can be tested
-without a GPU. It needs only NumPy.
+This code was moved out of the notebook so it can be tested without a GPU, and the
+notebook now imports it (cells 13-15). It needs only NumPy.
 """
 
 import numpy as np

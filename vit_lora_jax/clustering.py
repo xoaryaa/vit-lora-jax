@@ -8,8 +8,8 @@ The codebook is sorted, so index i is physical level i (the i-th smallest centro
 That ordering is what makes the adjacent-level fault model in ``faults.py`` meaningful:
 a +-1 change in the stored index moves the weight to the neighbouring centroid.
 
-This is the same code as the notebook (cells 11-12), moved here so it can be tested
-without a GPU. It needs only NumPy and scikit-learn. Parameters are the nested plain
+This code was moved out of the notebook so it can be tested without a GPU, and the
+notebook now imports it (cells 11-12). It needs only NumPy and scikit-learn. Parameters are the nested plain
 dicts produced by ``nnx.to_pure_dict``.
 """
 
@@ -62,7 +62,7 @@ def encode_params(params, k=K, seed=42):
     """Cluster every kernel in ``params``.
 
     Kernels are visited in sorted path order and the i-th one uses seed ``seed + i``,
-    matching the notebook, so the encoding is reproducible.
+    matching the notebook's original inline loop, so the encoding is reproducible.
     """
     paths = sorted(kernel_paths(params), key=str)
     return {p: cluster_tensor(get(params, p), k=k, seed=seed + i)

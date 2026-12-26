@@ -15,8 +15,9 @@ selects the base weights that must stay unchanged.
 Folding computes W' = W + (alpha / r) * A B once and returns a plain ViT param dict, which
 removes the extra branch at inference but means rewriting the stored base weights.
 
-This is the same code as the notebook (cells 16 and 22), moved here so it can be tested
-without a GPU. ``fold`` reads the scale from the modules instead of taking it by hand.
+This code was moved out of the notebook so it can be tested without a GPU, and the
+notebook now imports it (cells 16 and 22). ``fold`` reads the scale from the modules instead
+of taking it by hand.
 """
 
 import jax

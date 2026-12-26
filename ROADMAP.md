@@ -9,7 +9,8 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [x] Move LoRA (`LoRALinear`, `attach_lora`, folding) into `vit_lora_jax/lora.py`, with tests
 - [x] Move INT8 weight-only quantization into `vit_lora_jax/quant.py`, with tests and storage accounting
 - [x] Add a CPU-only smoke test (tiny ViT, a few steps) for model + LoRA
-- [ ] Make the notebook import from the package instead of defining everything inline
+- [x] Make the notebook import the model, clustering, faults, LoRA and INT8 code from the package, installed with `pip install --no-deps`, with static checks that it still runs top to bottom (`tests/test_notebook.py`)
+- [ ] Move the training loop, augmentation, evaluation and `run_recovery` into the package too, and use them in the smoke test *(the notebook change needs a Colab run to confirm)*
 - [x] Add `requirements.txt` and fill in the Flax version in the README
 
 ## Results and docs

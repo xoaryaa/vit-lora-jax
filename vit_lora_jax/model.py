@@ -8,9 +8,9 @@ q, k and v are separate ``nnx.Linear`` layers instead of one fused qkv projectio
 each projection is its own kernel: clustering (``clustering.py``) gives each one its own
 codebook, and LoRA can adapt each one on its own.
 
-This is the same code as the notebook (cells 5, 10 and 12), moved here so it can be
-imported and tested without a GPU. The architecture is unchanged; ``patchify`` and
-``model_from`` were pulled out of the notebook into named functions.
+This code was moved out of the notebook so it can be tested without a GPU, and the
+notebook now imports it (cells 5, 10 and 12). The architecture is unchanged; ``patchify``
+and ``model_from`` were pulled out into named functions.
 """
 
 import jax

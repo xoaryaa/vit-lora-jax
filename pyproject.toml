@@ -1,0 +1,27 @@
+# Lets the Colab notebook install the package with
+#   pip install --no-deps "git+https://github.com/xoaryaa/vit-lora-jax.git"
+# and lets `pip install -e .` work locally. The dependency pins match requirements.txt.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vit-lora-jax"
+version = "0.1.0"
+description = "Weight clustering, memory-fault injection and LoRA recovery for a small ViT in JAX/Flax"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "scikit-learn",
+    "jax>=0.11.1,<0.12.2",
+    "flax>=0.12.12",
+    "optax>=0.2.8",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["vit_lora_jax"]
