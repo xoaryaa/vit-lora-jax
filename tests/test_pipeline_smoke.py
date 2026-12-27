@@ -2,9 +2,10 @@
 
 train -> cluster (K-means codebooks) -> inject a static fault pattern -> LoRA recovery
 -> fold, on a synthetic 16x16 task. The unit tests check each stage alone; this test
-checks that the stages fit together under ``nnx.jit`` the way the notebook uses them
-(same loss, same optimizer chain for LoRA, same ``wrt=nnx.LoRAParam`` / ``DiffState``
-split), and pins the invariants the reported results depend on:
+checks that the stages fit together, using the notebook's own training loop and
+``run_recovery`` from ``vit_lora_jax/train.py`` (same loss, same optimizer chain for LoRA,
+same ``wrt=nnx.LoRAParam`` / ``DiffState`` split), and pins the invariants the reported
+results depend on:
 
 * fresh adapters leave the faulty model's predictions bit-for-bit unchanged, so the
   "before LoRA" accuracy really is the faulty accuracy;
@@ -34,6 +35,7 @@ from vit_lora_jax.clustering import decode, encode_params, get
 from vit_lora_jax.faults import apply_pattern, count_faulted, generate_fault_pattern
 from vit_lora_jax.lora import FROZEN, attach_lora, fold
 from vit_lora_jax.model import ViT, model_from
+from vit_lora_jax.train import accuracy, fit, loss_fn, make_step, run_recovery
 
 TINY = dict(patch=4, dim=24, depth=2, heads=3, mlp_dim=48, num_classes=4, img=16)
 K = 4             # coarse codebooks and a high fault rate, so the faults visibly hurt
@@ -51,34 +53,9 @@ def quadrant_task(n, seed):
     return jnp.asarray(x), jnp.asarray(y)
 
 
-def loss_fn(model, x, y):                                   # same as the notebook
-    return optax.softmax_cross_entropy_with_integer_labels(model(x), y).mean()
-
-
-@nnx.jit
-def train_step(model, optimizer, x, y):                     # notebook cell 7, no augment
-    loss, grads = nnx.value_and_grad(loss_fn)(model, x, y)
-    optimizer.update(model, grads)
-    return loss
-
-
-@nnx.jit
-def lora_step(model, optimizer, x, y):                      # notebook cell 16, no augment
-    grads = nnx.grad(loss_fn, argnums=nnx.DiffState(0, nnx.LoRAParam))(model, x, y)
-    optimizer.update(model, grads)
-
-
 @nnx.jit
 def evaluate(model, x, y):
-    logits = model(x)
-    return loss_fn(model, x, y), (logits.argmax(-1) == y).mean()
-
-
-def fit(step, model, optimizer, x, y, steps, batch=64, seed=0):
-    rng = np.random.default_rng(seed)
-    for _ in range(steps):
-        idx = rng.choice(len(x), batch, replace=False)
-        step(model, optimizer, x[idx], y[idx])
+    return loss_fn(model, x, y), (model(x).argmax(-1) == y).mean()
 
 
 @pytest.fixture(scope="module")
@@ -89,8 +66,9 @@ def pipeline():
     # 1. Train the FP32 base model.
     model = ViT(rngs=nnx.Rngs(0), **TINY)
     init_loss, _ = evaluate(model, x_te, y_te)
-    fit(train_step, model, nnx.Optimizer(model, optax.adamw(3e-3), wrt=nnx.Param),
-        x_tr, y_tr, steps=150)
+    # No augmentation: a horizontal flip would move the bright quadrant and change the label.
+    fit(make_step(augment=None), model, nnx.Optimizer(model, optax.adamw(3e-3), wrt=nnx.Param),
+        x_tr, y_tr, epochs=5, batch=64, key=jax.random.key(0))
     params = jax.tree.map(np.asarray, nnx.to_pure_dict(nnx.state(model, nnx.Param)))
 
     # 2. Cluster every kernel, 3. fault the stored indices, decode to FP32 weights.
@@ -99,18 +77,17 @@ def pipeline():
     faulty_params = decode(params, encoding, apply_pattern(encoding, pattern))
     faulty = model_from(faulty_params, **TINY)
 
-    # 4. LoRA recovery with the notebook's optimizer chain.
-    lora = attach_lora(model_from(faulty_params, **TINY), rank=4, alpha=4.0, seed=42)
-    before = np.asarray(lora(x_te))
-    tx = optax.chain(optax.clip_by_global_norm(1.0),
-                     optax.adamw(optax.cosine_decay_schedule(3e-3, 150), weight_decay=1e-4))
-    fit(lora_step, lora, nnx.Optimizer(lora, tx, wrt=nnx.LoRAParam), x_tr, y_tr,
-        steps=150, seed=1)
+    # 4. LoRA recovery: the notebook's run_recovery, with a higher learning rate.
+    fresh = attach_lora(model_from(faulty_params, **TINY), rank=4, alpha=4.0, seed=42)
+    before = np.asarray(fresh(x_te))
+    result, lora = run_recovery(faulty_params, (x_tr, y_tr), (x_te, y_te), "smoke",
+                                epochs=5, batch=64, lr=3e-3, augment=None,
+                                log=lambda _: None, **TINY)
 
     return dict(test=(x_te, y_te), init_loss=float(init_loss), model=model,
                 clustered=model_from(decode(params, encoding), **TINY), encoding=encoding,
                 pattern=pattern, faulty_params=faulty_params, faulty=faulty,
-                before=before, lora=lora)
+                before=before, result=result, lora=lora)
 
 
 def test_base_model_learns(pipeline):
@@ -138,6 +115,9 @@ def test_faults_hurt_and_lora_recovers(pipeline):
 def test_fresh_adapters_reproduce_the_faulty_model(pipeline):
     x_te, _ = pipeline["test"]
     np.testing.assert_array_equal(pipeline["before"], np.asarray(pipeline["faulty"](x_te)))
+    # so the "before" accuracy run_recovery reports is the faulty model's accuracy
+    assert pipeline["result"]["before"] == accuracy(pipeline["faulty"], *pipeline["test"])
+    assert pipeline["result"]["after"] == accuracy(pipeline["lora"], *pipeline["test"])
 
 
 def test_stored_cells_are_never_rewritten(pipeline):

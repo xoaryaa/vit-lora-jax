@@ -399,12 +399,14 @@ Open the notebook in Colab with a T4 GPU runtime and run it from top to bottom. 
 loaded from Hugging Face (`uoft-cs/cifar10`). Checkpoints are written to Google Drive and are
 not committed.
 
-The notebook keeps only the data loading, training loops and benchmarks. It installs this
+The notebook keeps only the data loading, the experiment cells and benchmarks. It installs this
 package from GitHub (`pip install --no-deps`, so Colab's CUDA JAX is left alone) and imports the
-model, clustering, fault model, LoRA and INT8 code from it, so it runs the same code the tests
-check. The saved outputs are from the run before that move. The move was checked once on CPU
+model, clustering, fault model, LoRA, INT8 and training code from it, so it runs the same code the
+tests check. The saved outputs are from the run before that move. The move was checked once on CPU
 against the old inline definitions, which gave identical logits, encodings, fault patterns,
-folded weights and INT8 weights. Locally, `pip install -e .` installs the package.
+folded weights and INT8 weights; `tests/test_train.py` keeps a copy of the old training and LoRA
+loops and checks that the package's versions give bit-identical weights. Locally,
+`pip install -e .` installs the package.
 
 Environment: Google Colab, Python 3.13, NVIDIA T4, JAX 0.11.1, Flax 0.12.12,
 Optax 0.2.8.
@@ -413,8 +415,9 @@ Optax 0.2.8.
 
 The fault model (`vit_lora_jax/faults.py`), the K-means clustering and decoding
 (`vit_lora_jax/clustering.py`), the ViT (`vit_lora_jax/model.py`), the LoRA adapters
-and folding (`vit_lora_jax/lora.py`) and the INT8 quantization and storage accounting
-(`vit_lora_jax/quant.py`) are also in the package, and the tests run on CPU without a GPU:
+and folding (`vit_lora_jax/lora.py`), the INT8 quantization and storage accounting
+(`vit_lora_jax/quant.py`) and the training loop, augmentation, evaluation and LoRA recovery
+(`vit_lora_jax/train.py`) are also in the package, and the tests run on CPU without a GPU:
 
 ```bash
 pip install -r requirements.txt
@@ -429,6 +432,13 @@ quantization tests check that the INT8 rounding error is at most half a step, th
 codes are odd-symmetric and never use -128, that re-quantizing is a no-op, and that a
 single outlier channel zeroes every other channel under per-tensor scales but not under
 per-channel scales.
+
+The training tests replay the notebook's original inline training loop and `run_recovery`
+(copied into the test) and check that `train.fit` and `train.run_recovery` give bit-identical
+weights, so the package keeps the saved runs' data order and augmentation keys. They also check
+that every augmented image is a flipped or unflipped crop of the reflect-padded input, that a
+LoRA step gives the base weights no update even with weight decay, and that accuracy counts a
+final partial batch.
 
 The cost tests check the FLOP and byte counts in `vit_lora_jax/cost.py` against every matmul
 in the jaxpr of the real model, with and without adapters.
@@ -476,7 +486,7 @@ through a Colab run.
 
 `tests/test_pipeline_smoke.py` runs the whole pipeline end to end on a tiny ViT in a few
 seconds on CPU: train, cluster, inject a 50% fault pattern, train LoRA with the notebook's
-optimizer chain under `nnx.jit`, and fold. The task is synthetic (the label is which
+`run_recovery`, and fold. The task is synthetic (the label is which
 quadrant of a noise image is brightened), so it needs no dataset download. It checks that
 the faults hurt and LoRA recovers most of the loss, that fresh adapters reproduce the faulty
 model exactly, that after training every frozen kernel still holds only its codebook values

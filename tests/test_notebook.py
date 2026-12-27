@@ -1,7 +1,7 @@
 """Static checks on the Colab notebook, which needs a T4 and CIFAR-10 and so never runs here.
 
-The notebook imports the model, clustering, fault model, LoRA and INT8 code from the package
-instead of keeping its own copies. A refactor like that breaks silently: the old outputs stay
+The notebook imports the model, clustering, fault model, LoRA, INT8 and training code from the
+package instead of keeping its own copies. A refactor like that breaks silently: the old outputs stay
 in the file, and the first sign of a missing name is a NameError partway through the next
 Colab run, after the training cells. These tests read the notebook's code with ``ast``, without
 running it, and check that
@@ -137,7 +137,7 @@ def test_every_code_cell_parses(cells):
 
 def test_package_imports_exist(cells):
     imports = package_imports(cells)
-    assert {m for _, m, _ in imports} >= {"model", "clustering", "faults", "lora", "quant"}
+    assert {m for _, m, _ in imports} >= {"model", "clustering", "faults", "lora", "quant", "train"}
     assert "*" not in {name for _, _, name in imports}
     missing = [(i, m, name) for i, m, name in imports if name not in module_names(m)]
     assert missing == []
