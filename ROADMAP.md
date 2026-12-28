@@ -30,4 +30,6 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [ ] Sweep bit error rates on the trained ViT with each mapping, using `bitflips.flip_bits` on the saved encoding *(needs Colab)*
 - [ ] Rerun the fault sweep with `recenter_encoding` on the saved encoding and patterns, to see whether lower weight noise gives higher accuracy *(needs Colab)*
 - [x] Compare trained LoRA with the best closed-form rank-r repair of the weights and of the layer outputs (`vit_lora_jax/repair.py`)
+- [x] Word-line and bit-line failures: noise rank vs. address map, and how much a rank-r adapter can cancel (`vit_lora_jax/lines.py`)
+- [ ] Fail whole lines of the trained ViT with `lines.generate_line_pattern` and compare LoRA recovery with the same number of independent faults *(needs Colab)*
 - [ ] Run `noise_left` on the CIFAR-10 adapters, and try `repair(..., moments)` on the faulty CIFAR-10 model, alone and as a LoRA starting point *(needs Colab)*

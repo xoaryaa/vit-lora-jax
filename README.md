@@ -310,6 +310,43 @@ are from JAX 0.12.1 on CPU). The order of the four rows and the noise fractions 
 This shows a mechanism on a toy task. The same measurement on the CIFAR-10 adapters has not been
 made yet.
 
+### When can a low-rank adapter repair the weights?
+
+When the faults sit in a few rows or columns. The fault model above picks cells independently,
+which is why its noise has full rank. A memory array can also lose a whole line at once: a
+broken word line (or its driver) corrupts every cell it selects. If that line holds one kernel
+row *i*, the noise is *e_i uᵀ*, which has rank 1. So *n* failed lines give noise of rank at most
+*n*, however many cells they hold, and a rank-*n* adapter can cancel it exactly. In general the
+rank is at most the number of kernel rows, or columns, that the faulty cells touch.
+
+`python -m vit_lora_jax.lines` (2 seconds on CPU) fails 4 lines of a K=16 clustered 192×192
+kernel with normal weights, under different address maps, and compares the same number of
+independent faults. Share of the fault noise that the best rank-*r* adapter removes:
+
+| Faults | Cells | Noise rank | Rank 4 | Rank 16 | Rank for 90% |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Independent cells | 748 | 187 | 9.5% | 31.1% | 91 |
+| 4 word lines, row-major | 768 | 4 | 100.0% | 100.0% | 4 |
+| 4 word lines stuck at one level, row-major | 724 | 4 | 100.0% | 100.0% | 3 |
+| 4 lines of 128 cells, row-major | 512 | 6 | 80.5% | 100.0% | 5 |
+| 4 bit lines, column-major | 768 | 4 | 100.0% | 100.0% | 4 |
+| 4 word lines, scrambled address map | 768 | 188 | 10.2% | 33.2% | 88 |
+
+- **Rank tracks the layout, not the fault count.** About 750 faulty cells are either rank 4 and
+  fully repairable at rank 4, or rank 188 and 90% repairable only from rank 88, depending on
+  where they are.
+- **Lines that do not match the row length cost more rank.** A 128-cell line in a 192-cell row
+  can cover the end of one row and the start of the next, so 4 such lines touch 6 rows.
+- **Interleaving and low-rank repair want opposite layouts.** Scrambling, or interleaving,
+  spreads a line's errors over many ECC words so that each word sees at most one, and the same
+  spread turns the failure back into full-rank noise. For an aligned line, the optimal rank-1
+  adapter is nonzero only in the failed row, so it works like a spare row.
+
+The 192×384 kernel gives the same pattern (rank 4 removes 100% of every aligned case and 6.8%
+of the scrambled one). This measures capacity: whether some rank-4 adapter can cancel the noise.
+Whether training finds that adapter is a different question, and the previous section shows that
+trained LoRA compensates rather than repairs under independent faults.
+
 ### Deployment: folding, INT8 and latency
 
 The adapters trained at *p* = 50% (seed 132) were folded into the base weights
@@ -389,6 +426,8 @@ the adapters stay in a separate, reliable branch.
 - The noise, codebook, level-profile and bit-flip analyses use synthetic weight distributions and have not been run on the
   trained layers yet. The noise analysis explains the size of the faults, not why the ViT
   tolerates that much noise; LayerNorm before each sublayer is a hypothesis, not a finding.
+- The line-failure analysis assumes whole lines fail, and uses synthetic weights. There are no
+  measured line-failure rates or address maps for the lab's memory in this repo.
 - The repair comparison uses a toy task (497 test images, K=4), and digits have
   simpler inputs than CIFAR-10, which favours the nearest-outputs adapter. Its accuracies do not
   carry over to the CIFAR-10 model.
@@ -467,6 +506,13 @@ The repair tests check that both closed-form adapters in `vit_lora_jax/repair.py
 Eckart-Young bound, that each one wins only at its own goal, that they coincide when the inputs
 have no preferred direction, and that real fault noise is as hard to compress as random noise.
 
+The line tests check that the address maps in `vit_lora_jax/lines.py` put each row-major line on
+a kernel row and each column-major line on a column, that stuck lines read one level and list
+only the cells that change, that the noise rank never exceeds the rows or columns touched, that
+a rank-*n* adapter cancels *n* aligned lines exactly while rank *n* − 1 does not, that a line
+straddling two rows costs two ranks, and that a scrambled map makes line failures as hard to
+compress as independent faults.
+
 The plot tests check that the figure draws exactly the numbers in `results/` and in the
 prediction table, that a LoRA run whose starting accuracy does not match its sweep pattern is
 refused, and that rerunning the script gives a byte-identical PNG.
@@ -507,6 +553,9 @@ unmerged model.
   nearest-outputs adapter on the faulty CIFAR-10 model, alone and as a starting point for LoRA.
 - Inject bit flips into the trained ViT with each mapping (`bitflips.flip_bits`), to see whether
   the folded code's lower weight noise shows up as accuracy.
+- Fail whole lines of the trained ViT's kernels (`lines.generate_line_pattern`) and check whether
+  trained LoRA, or the nearest-weights adapter, recovers more from them than from the same number
+  of independent faults.
 - Rerun the fault sweep with recentered codebooks, using the same saved encoding and patterns, to
   see whether lower weight noise gives higher accuracy.
 
