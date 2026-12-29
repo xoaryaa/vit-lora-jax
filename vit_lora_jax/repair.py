@@ -125,36 +125,63 @@ def _ceiling_table():
         print(f"  {'x'.join(map(str, shape)):<10}{cells}{np.searchsorted(share, 0.5) + 1:>21}")
 
 
-def main():
-    import jax
+def digits():
+    """8x8 scikit-learn digits as RGB in [-1, 1]: (x_train, y_train, x_test, y_test).
+
+    One fixed shuffle, then 1,300 training and 497 test images.
+    """
     import jax.numpy as jnp
-    import optax
-    from flax import nnx
     from sklearn.datasets import load_digits
 
-    from .lora import attach_lora, fold
-    from .model import ViT, model_from
+    data = load_digits()
+    order = np.random.default_rng(0).permutation(len(data.target))
+    images = np.repeat((data.images[order] / 8 - 1)[..., None], 3, axis=-1).astype(np.float32)
+    x, y = jnp.asarray(images), jnp.asarray(data.target[order])
+    return x[:1300], y[:1300], x[1300:], y[1300:]
 
-    _ceiling_table()
 
-    digits = load_digits()
-    order = np.random.default_rng(0).permutation(len(digits.target))
-    images = np.repeat((digits.images[order] / 8 - 1)[..., None], 3, axis=-1).astype(np.float32)
-    x, y = jnp.asarray(images), jnp.asarray(digits.target[order])
-    x_tr, y_tr, x_te, y_te = x[:1300], y[:1300], x[1300:], y[1300:]
+def fit(model, tx, kind, steps, seed, x, y, batch=64):
+    """Train the ``kind`` variables of ``model`` (in place) on random batches of (x, y)."""
+    import optax
+    from flax import nnx
 
     def loss_fn(model, xb, yb):
         return optax.softmax_cross_entropy_with_integer_labels(model(xb), yb).mean()
 
-    def fit(model, tx, kind, steps, seed, batch=64):
-        @nnx.jit
-        def step(model, opt, xb, yb):
-            opt.update(model, nnx.grad(loss_fn, argnums=nnx.DiffState(0, kind))(model, xb, yb))
-        opt, rng = nnx.Optimizer(model, tx, wrt=kind), np.random.default_rng(seed)
-        for _ in range(steps):
-            i = rng.choice(len(x_tr), batch, replace=False)
-            step(model, opt, x_tr[i], y_tr[i])
-        return model
+    @nnx.jit
+    def step(model, opt, xb, yb):
+        opt.update(model, nnx.grad(loss_fn, argnums=nnx.DiffState(0, kind))(model, xb, yb))
+    opt, rng = nnx.Optimizer(model, tx, wrt=kind), np.random.default_rng(seed)
+    for _ in range(steps):
+        i = rng.choice(len(x), batch, replace=False)
+        step(model, opt, x[i], y[i])
+    return model
+
+
+def train_clean(x, y, seed, steps=1500):
+    """Train the small digits ViT from scratch; returns its pure param dict (NumPy)."""
+    import jax
+    import optax
+    from flax import nnx
+
+    from .model import ViT
+
+    tx = optax.chain(optax.clip_by_global_norm(1.0), optax.adamw(
+        optax.warmup_cosine_decay_schedule(0, 1e-3, steps // 10, steps), weight_decay=0.05))
+    model = fit(ViT(rngs=nnx.Rngs(seed), **CONFIG), tx, nnx.Param, steps, seed, x, y)
+    return jax.tree.map(np.asarray, nnx.to_pure_dict(nnx.state(model, nnx.Param)))
+
+
+def main():
+    import optax
+    from flax import nnx
+
+    from .lora import attach_lora, fold
+    from .model import model_from
+
+    _ceiling_table()
+
+    x_tr, y_tr, x_te, y_te = digits()
 
     def accuracy(params):
         return float((model_from(params, **CONFIG)(x_te).argmax(-1) == y_te).mean())
@@ -163,17 +190,11 @@ def main():
         tx = optax.chain(optax.clip_by_global_norm(1.0),
                          optax.adamw(optax.cosine_decay_schedule(1e-3, steps), weight_decay=1e-4))
         model = attach_lora(model_from(params, **CONFIG), rank=4, alpha=4.0, seed=42)
-        return fold(fit(model, tx, nnx.LoRAParam, steps, seed=1))
-
-    def train_clean(seed, steps=1500):
-        tx = optax.chain(optax.clip_by_global_norm(1.0), optax.adamw(
-            optax.warmup_cosine_decay_schedule(0, 1e-3, steps // 10, steps), weight_decay=0.05))
-        model = fit(ViT(rngs=nnx.Rngs(seed), **CONFIG), tx, nnx.Param, steps, seed=seed)
-        return jax.tree.map(np.asarray, nnx.to_pure_dict(nnx.state(model, nnx.Param)))
+        return fold(fit(model, tx, nnx.LoRAParam, steps, 1, x_tr, y_tr))
 
     controls, rows, top4 = {}, {}, []
     for train_seed in range(3):
-        clean = train_clean(train_seed)
+        clean = train_clean(x_tr, y_tr, train_seed)
         moments = input_moments(clean, x_tr, **CONFIG)
         top4 += [np.linalg.eigvalsh(m)[-4:].sum() / np.trace(m) for m in moments.values()]
         enc = encode_params(clean, k=4)

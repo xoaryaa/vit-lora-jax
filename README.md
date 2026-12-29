@@ -347,6 +347,72 @@ of the scrambled one). This measures capacity: whether some rank-4 adapter can c
 Whether training finds that adapter is a different question, and the previous section shows that
 trained LoRA compensates rather than repairs under independent faults.
 
+### Which faults hurt the predictions?
+
+All of the noise figures above count every weight alike. The network does not: to second order,
+the KL divergence from the clustered model's predictions to the faulty model's is ½ *d*ᵀ*F d*,
+where *F* is the Fisher information of the predictions. It needs no labels, only inputs, and
+has no first-order term. Because cells fail independently, its expectation keeps only the
+diagonal: ½ *p* Σ*ᵢ* *Fᵢᵢ sᵢ*, where *sᵢ* is the squared jump of cell *i* if it is faulted,
+which depends only on its level. So the expected damage of every cell is known before any fault
+is drawn, at the cost of one backward pass per class per input.
+
+`python -m vit_lora_jax.sensitivity` (8 minutes on 2 CPU cores) checks this on the two-block
+digits ViT of the previous sections, now with K=16 codebooks. The Fisher comes from 250
+held-out images and the KL is measured on 247 others, as the mean over 3 trained models and
+5 fault patterns. With every layer faulted, the measured KL is 1.19×, 1.36× and 1.14× the
+prediction at *p* = 1%, 10% and 50%, and 1.02×, 1.16× and 0.97× if the Fisher is taken from the
+evaluation images themselves, so most of the gap is the change of images, not the
+approximation. Faulting one type of layer at a time at *p* = 10%:
+
+| Layers | Cells | Fault noise | Predicted KL | Measured KL (nats) | Damage per unit noise, vs. fc1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Patch embedding | 0.39% | 5.6% | 60.2% | 7.26e-3 | 78× |
+| q | 12.41% | 12.7% | 4.2% | 5.30e-4 | 2× |
+| k | 12.41% | 12.8% | 7.6% | 9.63e-4 | 4× |
+| v | 12.41% | 13.9% | 14.5% | 1.66e-3 | 8× |
+| Attention output | 12.41% | 12.7% | 5.6% | 8.23e-4 | 3× |
+| MLP fc1 | 24.82% | 27.2% | 3.8% | 5.23e-4 | 1× |
+| MLP fc2 | 24.82% | 14.7% | 2.8% | 4.13e-4 | 1× |
+| Classifier head | 0.32% | 0.5% | 1.3% | 1.67e-4 | 19× |
+
+- **Noise energy is a poor guide to damage.** The patch embedding holds 0.39% of the cells and
+  5.6% of the fault noise, but 60% of the predicted change in predictions, and the measured KL
+  agrees. The MLPs hold half the cells and 42% of the noise, and cause 7% of the damage.
+- **v is about 3× as sensitive as q per unit noise.** One plausible reason is that v reaches the
+  output linearly, while q and k act through a softmax that partly absorbs small changes in the
+  scores. This is a hypothesis; the table only shows the effect.
+- **Damage nearly adds across layers.** The KLs of the eight one-type runs sum to 1.23e-2, and
+  faulting all of them together gives 1.45e-2.
+
+That makes the Fisher a recipe for the cheap protection `levels.py` suggested: keep the cells
+with the highest *Fᵢᵢ sᵢ* in reliable storage. At *p* = 10%, with "KL left" relative to no
+protection:
+
+| Cells protected, chosen by | Share of cells | KL left | Top-1 labels changed | Chosen cells in the patch embedding |
+| --- | ---: | ---: | ---: | ---: |
+| Nothing | 0% | 100% | 1.51% | — |
+| The whole patch embedding | 0.39% | 36% | 0.73% | 100% |
+| Fault energy *sᵢ* | 0.39% | 41% | 0.86% | 87% |
+| Fisher × fault energy | 0.39% | 34% | 0.81% | 96% |
+| Fault energy *sᵢ* | 1% | 35% | 0.78% | 39% |
+| Fisher × fault energy | 1% | 30% | 0.67% | 39% |
+| Fault energy *sᵢ* | 5% | 32% | 0.78% | 8% |
+| Fisher × fault energy | 5% | 20% | 0.65% | 8% |
+
+- **Protecting 0.4% of the cells removes about two thirds of the damage.**
+- **The data-free ranking does well at first, partly by luck.** Fault energy is absolute, and the
+  patch embedding has larger weights, so larger gaps between its levels, than the other layers.
+  Its first 0.39% is 87% patch embedding for that reason, not because it knows the layer is sensitive.
+  Past that it spends cells on the MLPs: going from 1% to 5% protected only takes the KL from
+  35% to 32%, while the Fisher ranking goes from 30% to 20%.
+- The label column moves in steps of 0.4% (one of 247 images), so it is a coarse check.
+
+The Fisher on the training images is only 1.3% of the held-out one (0.9–1.5% across the three
+models): the model is almost certain on images it has memorised, so they say almost nothing about
+how faults change its predictions. Calibrate on held-out inputs. This is a two-block model on
+digits; the same table on the CIFAR-10 ViT has not been computed.
+
 ### Deployment: folding, INT8 and latency
 
 The adapters trained at *p* = 50% (seed 132) were folded into the base weights
@@ -428,6 +494,8 @@ the adapters stay in a separate, reliable branch.
   tolerates that much noise; LayerNorm before each sublayer is a hypothesis, not a finding.
 - The line-failure analysis assumes whole lines fail, and uses synthetic weights. There are no
   measured line-failure rates or address maps for the lab's memory in this repo.
+- The sensitivity analysis uses the same toy task with K=16 and has not been run on the CIFAR-10
+  ViT, whose six blocks and harder inputs may spread the damage differently across layers.
 - The repair comparison uses a toy task (497 test images, K=4), and digits have
   simpler inputs than CIFAR-10, which favours the nearest-outputs adapter. Its accuracies do not
   carry over to the CIFAR-10 model.
@@ -505,6 +573,12 @@ and move the costliest bit away from the top.
 The repair tests check that both closed-form adapters in `vit_lora_jax/repair.py` reach the
 Eckart-Young bound, that each one wins only at its own goal, that they coincide when the inputs
 have no preferred direction, and that real fault noise is as hard to compress as random noise.
+
+The sensitivity tests check the per-cell fault moments in `vit_lora_jax/sensitivity.py` against
+sampled faults and against `perturb.py`, check the Fisher diagonal against the closed form for
+softmax regression, check that the mean KL under small random noise is half the Fisher-weighted
+noise, check that protection removes exactly the top-scoring cells and leaves the other faults
+untouched, and check that the pure logits function matches the model.
 
 The line tests check that the address maps in `vit_lora_jax/lines.py` put each row-major line on
 a kernel row and each column-major line on a column, that stuck lines read one level and list
