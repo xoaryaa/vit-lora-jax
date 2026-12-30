@@ -24,16 +24,33 @@ The sum has two accountings. ``fused=True`` adds u inside the base layer's bias 
 only extra traffic is reading u. ``fused=False`` is a separate pass that reads both terms and
 writes y. Multiplying by alpha/r is not counted, because it is 1 here (alpha = r = 4).
 
+The same counts answer a second question: would reading the base weights as 4-bit indices
+(or INT8) instead of FP32 make the model faster, if a kernel decoded them on the fly? Only the
+weight term of a Linear's traffic changes with the format, so the answer depends on how many
+rows share each weight read. ``compute_bound_rows`` gives the row count at which a layer stops
+being memory-bound for a given format. The decode itself (a 16-entry lookup per weight, or a
+scale per channel) is assumed to hide under the matmul, as in fused weight-only kernels.
+
 These are counts and lower bounds, not measurements. They use datasheet peaks, ignore caches,
 and only cover matmuls and the adapter sum (no softmax, GELU or LayerNorm).
 """
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 FP32 = 4   # bytes
+
+# Stored weight formats for a Linear kernel: bits per weight, and the FP32 values stored next
+# to them. INT8 keeps one scale per output channel (``quant.py``), the clustered format one
+# K=16 codebook per matrix (``clustering.py``).
+FORMATS = {
+    "fp32": (32, lambda d_in, d_out: 0),
+    "int8": (8, lambda d_in, d_out: d_out),
+    "4bit": (4, lambda d_in, d_out: 16),
+}
 
 
 @dataclass(frozen=True)
@@ -73,6 +90,31 @@ def matmul(name, n, d_in, d_out, batch=1):
               FP32 * batch * (n * d_in + d_in * d_out + n * d_out))
 
 
+def weight_bytes(d_in, d_out, fmt="fp32"):
+    """Bytes read to fetch one (d_in, d_out) kernel stored in format ``fmt``."""
+    bits, extra = FORMATS[fmt]
+    return -(-d_in * d_out * bits // 8) + FP32 * extra(d_in, d_out)
+
+
+def linear(name, n, d_in, d_out, fmt="fp32"):
+    """x @ W for ``n`` FP32 rows, with W read in format ``fmt`` and decoded on the fly."""
+    return Op(name, 2 * n * d_in * d_out,
+              FP32 * n * (d_in + d_out) + weight_bytes(d_in, d_out, fmt))
+
+
+def compute_bound_rows(d_in, d_out, fmt="fp32", machine=T4):
+    """Fewest rows at which ``linear`` reaches ``machine.balance``, or None if it never does.
+
+    Intensity 2 n d_in d_out / (4 n (d_in + d_out) + W) rises with n toward the ceiling
+    d_in d_out / (2 (d_in + d_out)), set by the activations alone. A layer whose ceiling is
+    below the machine balance stays memory-bound at any batch, whatever the weight format.
+    """
+    slope = 2 * d_in * d_out - machine.balance * FP32 * (d_in + d_out)
+    if slope <= 0:
+        return None
+    return math.ceil(machine.balance * weight_bytes(d_in, d_out, fmt) / slope)
+
+
 def linear_layers(batch, *, patch=4, dim=192, depth=6, mlp_dim=384, num_classes=10, img=32):
     """(name, rows, d_in, d_out) of every Linear in ``model.ViT``, for one forward pass.
 
@@ -86,9 +128,13 @@ def linear_layers(batch, *, patch=4, dim=192, depth=6, mlp_dim=384, num_classes=
     return layers + [("head", batch, dim, num_classes)]
 
 
-def base_ops(batch, *, heads=3, **config):
-    """Every matmul of the plain ViT: the Linear layers and the two attention products."""
-    ops = [matmul(*layer) for layer in linear_layers(batch, **config)]
+def base_ops(batch, *, heads=3, fmt="fp32", **config):
+    """Every matmul of the plain ViT: the Linear layers and the two attention products.
+
+    ``fmt`` is the stored format of the Linear kernels; the attention products multiply two
+    activations, so they stay FP32.
+    """
+    ops = [linear(*layer, fmt=fmt) for layer in linear_layers(batch, **config)]
     dim, depth = config.get("dim", 192), config.get("depth", 6)
     tokens, d = (config.get("img", 32) // config.get("patch", 4)) ** 2, dim // heads
     for i in range(depth):
@@ -156,6 +202,32 @@ def main(notebook=Path(__file__).parents[1] / "vit_lora_jax.ipynb"):
         print(f"  r={rank:<3} FLOPs +{total(extra, 'flops') / total(base, 'flops'):.1%}  "
               f"traffic {total(extra, 'bytes') / 1e9:.2f} GB  "
               f"bound {1e3 * T4.seconds(extra):.2f} ms")
+
+
+    print("\nWeight format of the base kernels (decoded on the fly, adapters FP32)")
+    print("  rows needed to be compute-bound, per Linear shape (64 rows = 1 image):")
+    for label, d_in, d_out in (("embed 48x192", 48, 192), ("q/k/v/o 192x192", 192, 192),
+                               ("fc1 192x384", 192, 384), ("head 192x10", 192, 10),
+                               ("LLM 4096x4096", 4096, 4096)):
+        rows = [compute_bound_rows(d_in, d_out, f) for f in FORMATS]
+        print(f"    {label:<16} " + "  ".join(
+            f"{f} {'never' if r is None else r:>5}" for f, r in zip(FORMATS, rows)))
+    for batch in (1, 256):
+        print(f"  whole model, batch {batch}:")
+        ref = T4.seconds(base_ops(batch))
+        for fmt in FORMATS:
+            ops = base_ops(batch, fmt=fmt)
+            w = sum(weight_bytes(d_in, d_out, fmt) for _, _, d_in, d_out in linear_layers(batch))
+            for lora in (False, True):
+                full = ops + (adapter_ops(batch) if lora else [])
+                b = total(full, "bytes")
+                print(f"    {fmt + (' + LoRA' if lora else ''):<12} bytes {b / 1e6:8.2f} MB  "
+                      f"base weights {w / b:5.1%}  bound {1e3 * T4.seconds(full):7.3f} ms  "
+                      f"({T4.seconds(full) / ref:.2f}x FP32)")
+    for fmt in FORMATS:
+        op = linear("llm", 1, 4096, 4096, fmt)
+        print(f"  LLM decode step, one 4096x4096 Linear on 1 row, {fmt}: "
+              f"{1e6 * T4.seconds([op]):.1f} us, {op.intensity:.2f} FLOP/byte")
 
 
 if __name__ == "__main__":

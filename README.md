@@ -466,6 +466,34 @@ raises the adapter FLOPs from 3.6% to 13.8% but the traffic by only 4%. These ar
 from datasheet peaks, not a profile. The base model itself runs 4.1× slower than its own bound
 at batch 256, so the percentages show what is plausible, not a breakdown of where time goes.
 
+**Would 4-bit weights be faster?** The latency rows decode the clustered weights to FP32 before
+each matmul. A kernel could instead read the 4-bit indices and look them up on the fly, as
+weight-only quantized LLM kernels do. That changes only the weight term of a Linear's traffic:
+on *n* rows its intensity is `2 n d_in d_out / (4 n (d_in + d_out) + W)`, where *W* is the bytes
+of the stored kernel, so it becomes compute-bound once enough rows share each weight read.
+`python -m vit_lora_jax.cost` gives the rows needed on the T4, where one image is 64 rows:
+
+| Linear | FP32 | INT8 | 4-bit |
+| --- | ---: | ---: | ---: |
+| Patch embedding, 48×192 | never | never | never |
+| q, k, v, attention output, 192×192 | 108 | 28 | 14 |
+| MLP fc1, 192×384 | 84 | 22 | 11 |
+| LLM-sized, 4096×4096 | 52 | 13 | 7 |
+
+- **An image is not an LLM decode step.** Decoding one token runs each layer on 1 row, far below
+  every threshold, so it is bound by weight bandwidth and 4-bit weights cut its bound 8× (from
+  209.8 to 26.3 µs for one 4096×4096 layer). One image here is already 64 rows, past the INT8 and
+  4-bit thresholds of every large layer.
+- **So 4-bit buys nothing over INT8 in speed.** At batch 1 the base model's bound falls 18% from
+  FP32 to INT8 and only 0.06% more to 4-bit. At batch 256 the weights are 0.5% of the traffic and
+  no format moves the bound. The case for 4-bit is storage, and the measured batch-1 latency is
+  25× its bound anyway, so even the 18% would be hidden by per-operation cost.
+- **Some layers are memory-bound at any batch.** The patch embedding can never exceed
+  48·192 / (2·240) = 19.2 FLOP/byte, below the T4's 25.3, because its activations alone cost too
+  many bytes per FLOP. No weight format fixes that.
+- **Small layers need more rows than large ones** (108 against 52 in FP32), because activation
+  traffic grows with `d_in + d_out` and FLOPs with `d_in d_out`.
+
 | Deployment option | Weight storage | Latency (batch 256) | Accuracy at 50% faults |
 | --- | ---: | ---: | ---: |
 | FP32 dense (no faults) | 7.22 MB | 35.75 ms | 80.83% (clean) |
@@ -548,7 +576,10 @@ LoRA step gives the base weights no update even with weight decay, and that accu
 final partial batch.
 
 The cost tests check the FLOP and byte counts in `vit_lora_jax/cost.py` against every matmul
-in the jaxpr of the real model, with and without adapters.
+in the jaxpr of the real model, with and without adapters. They also check that each
+compute-bound row count is the exact threshold (one row fewer is memory-bound), that it tends to
+balance × bytes per weight / 2 for large layers, and that the bytes read per kernel format equal
+the bytes `quant.storage_breakdown` says it stores.
 
 The perturbation tests check the closed-form fault energy in `vit_lora_jax/perturb.py` against
 the fault injector, and check that the 1/12 break-even rate is exact for uniform cells, holds
