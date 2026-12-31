@@ -257,6 +257,55 @@ Gray is still right for multi-level cells, where a level fault is then a single 
 poor choice once the bits fail independently. This is weight noise on synthetic matrices, like the
 sections above.
 
+### Does ECC fix the bit flips?
+
+The standard fix for bit cells is a single-error-correcting code per word, such as the (72, 64)
+SECDED code of ECC memory. `vit_lora_jax/ecc.py` computes what such a code leaves behind without
+sampling: a linear decoder sees only the syndrome of the error pattern, never the data, and the
+syndrome's distribution is an XOR-convolution of one two-point distribution per stored bit, which a
+Walsh-Hadamard transform turns into a product. That gives each bit's exact error rate after
+decoding, including miscorrections. `python -m vit_lora_jax.ecc` gives the mean over data bits:
+
+| Code | Check bits per data bit | Raw rate 0.01% | 0.1% | 1% | Worse than no code above |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SEC (71, 64) | 10.9% | 9.1e-7 | 8.8e-5 | 6.4e-3 | 2.49% |
+| SECDED (39, 32) | 21.9% | 3.8e-7 | 3.7e-5 | 3.3e-3 | 6.92% |
+| SECDED (72, 64) | 12.5% | 7.1e-7 | 6.9e-5 | 5.3e-3 | 3.80% |
+| SECDED (137, 128) | 7.0% | 1.4e-6 | 1.3e-4 | 8.0e-3 | 1.97% |
+
+A SECDED code detects a double error and leaves it in place, so a data bit stays wrong when it
+and any one of the other *n* − 1 bits flip: about (*n* − 1)*p*². At 0.01% the (72, 64) code cuts
+the error rate 141×; at 1% only 1.9×. Halving the overhead with 128-bit words doubles what is
+left, and dropping the detection bit (SEC) leaves 29% more, because some double errors are then
+"corrected" into triple errors.
+
+Each code is applied per bit plane, so one word holds the same bit of 64 weights, a weight's four
+bits fail independently, and the planes that `bitflips.bit_energy` ranks costliest can be protected
+first. The raw bit error rate at which faults add as much noise as clustering, for the same
+synthetic matrices as above (mean of 5):
+
+| SECDED (72, 64) on | Bits per weight | Normal, binary | Normal, folded | Student t, binary | Student t, folded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No plane | 4.000 | 0.114% | 0.149% | 0.032% | 0.096% |
+| Costliest plane | 4.125 | 0.273% | 0.298% | 0.101% | 0.233% |
+| 2 costliest planes | 4.250 | 0.385% | 0.439% | 0.193% | 0.322% |
+| All 4 planes | 4.500 | 0.427% | 0.491% | 0.214% | 0.385% |
+
+- **ECC on every bit raises the tolerable rate only 3–7×**, even though it cuts errors 141× at
+  0.01%. The break-even moves to where (*n* − 1)*p*² equals the old break-even rate: for normal
+  weights under binary, to about √(0.114% / 71) = 0.40% (0.427% exactly), and at that rate a
+  72-bit word often holds two errors.
+- **The costliest plane gets most of it**: 2.0–3.2× from one plane, at a quarter of the storage
+  of protecting all four. Which plane that is depends on the mapping, as in the previous section.
+- **The mapping is worth an ECC plane.** For Student t weights, folded with no ECC (0.096%) does
+  as well as binary with its top plane protected (0.101%), at no storage cost.
+
+For scale, the rank-4 LoRA adapters take 0.60 bits per clustered weight in FP16, more than SECDED
+on all four planes. They are not alternatives: a code is fixed in hardware and stops helping past
+a few percent, while the adapters are trained after the faults are known and recovered accuracy
+above at a 50% level-fault rate. Whether they recover bit-flip damage too is not tested yet. As
+above, this is weight noise on synthetic matrices.
+
 ### LoRA recovery
 
 <!-- report:lora_recovery -->
@@ -601,6 +650,12 @@ protecting a bit removes exactly its term, check by brute force over all 8! mapp
 binary is optimal for a uniform codebook, and check that heavy tails make the folded code better
 and move the costliest bit away from the top.
 
+The ECC tests check that every SECDED code in `vit_lora_jax/ecc.py` corrects all single errors and
+detects all double errors, check the transform's syndrome distribution and residual error rates
+against enumerating all 2^*n* error patterns of small codes and against encoding and decoding
+random data, check the (*n* − 1)*p*² leading term, and check the closed-form weight noise against
+flips injected into SECDED-protected bit planes of a clustered matrix.
+
 The repair tests check that both closed-form adapters in `vit_lora_jax/repair.py` reach the
 Eckart-Young bound, that each one wins only at its own goal, that they coincide when the inputs
 have no preferred direction, and that real fault noise is as hard to compress as random noise.
@@ -656,8 +711,8 @@ unmerged model.
   heavy-tailed layers explain the robustness difference.
 - Measure the weight noise and layer output error left by the CIFAR-10 adapters, and try the
   nearest-outputs adapter on the faulty CIFAR-10 model, alone and as a starting point for LoRA.
-- Inject bit flips into the trained ViT with each mapping (`bitflips.flip_bits`), to see whether
-  the folded code's lower weight noise shows up as accuracy.
+- Inject bit flips into the trained ViT with each mapping (`bitflips.flip_bits`), with and
+  without SECDED on the costliest plane, to see whether the lower weight noise shows up as accuracy.
 - Fail whole lines of the trained ViT's kernels (`lines.generate_line_pattern`) and check whether
   trained LoRA, or the nearest-weights adapter, recovers more from them than from the same number
   of independent faults.

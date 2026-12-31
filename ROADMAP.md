@@ -28,7 +28,8 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [ ] Run the per-layer perturbation table on the trained weights: `python -m vit_lora_jax.perturb vit_base.pkl encoding_k16.pkl` *(needs the Colab checkpoints on Drive)*
 - [x] Fault-aware codebooks: best decode values and levels for a known fault rate (`vit_lora_jax/codebook.py`)
 - [x] Bit flips in one-bit cells instead of level faults: binary, Gray and folded index mappings, which bit to protect, and a swap search for the best mapping (`vit_lora_jax/bitflips.py`)
-- [ ] Sweep bit error rates on the trained ViT with each mapping, using `bitflips.flip_bits` on the saved encoding *(needs Colab)*
+- [ ] Sweep bit error rates on the trained ViT with each mapping, using `bitflips.flip_bits` on the saved encoding, with and without SECDED (72, 64) on the costliest plane (`ecc.data_rates`) *(needs Colab)*
+- [x] ECC on bit planes: exact residual error rates of SEC and SECDED codes from a Walsh-Hadamard transform of the syndrome distribution, and how far protecting the costliest planes raises the tolerable bit error rate (`vit_lora_jax/ecc.py`)
 - [ ] Rerun the fault sweep with `recenter_encoding` on the saved encoding and patterns, to see whether lower weight noise gives higher accuracy *(needs Colab)*
 - [x] Compare trained LoRA with the best closed-form rank-r repair of the weights and of the layer outputs (`vit_lora_jax/repair.py`)
 - [x] Word-line and bit-line failures: noise rank vs. address map, and how much a rank-r adapter can cancel (`vit_lora_jax/lines.py`)

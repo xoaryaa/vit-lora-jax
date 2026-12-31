@@ -72,20 +72,22 @@ def _words(code, k):
 
 def bitflip_channel(p, code="binary", k=K, protect=()):
     """K x K channel when every stored bit flips independently with probability p, except the
-    bit positions in ``protect`` (0 is the least significant), which never flip. ``code`` is
-    a name from ``CODES`` or an array giving the word of each level."""
-    if not 0.0 <= p <= 1.0:
-        raise ValueError(f"bit error rate must be in [0, 1], got {p}")
+    bit positions in ``protect`` (0 is the least significant), which never flip. ``p`` is one
+    rate for every bit or a sequence of log2(K) rates, bit 0 first, for bits that fail at
+    different rates (as after ECC on some bits only, ``ecc.py``). ``code`` is a name from
+    ``CODES`` or an array giving the word of each level."""
     nbits, words = _nbits(k), _words(code, k)
+    rates = np.array(np.broadcast_to(np.asarray(p, dtype=np.float64), (nbits,)))
+    if ((rates < 0) | (rates > 1)).any():
+        raise ValueError(f"bit error rates must be in [0, 1], got {p}")
+    rates[list(set(protect))] = 0.0
     level_of = np.argsort(words)                          # word -> level
-    free = sum(1 << b for b in range(nbits) if b not in set(protect))
-    errors = np.arange(k)
-    errors = errors[(errors & ~free) == 0]                # error masks on unprotected bits only
-    flips = np.array([bin(e).count("1") for e in errors])
-    prob = p ** flips * (1 - p) ** (bin(free).count("1") - flips)
     t = np.zeros((k, k))
-    for e, pe in zip(errors, prob):
-        t[np.arange(k), level_of[words ^ e]] += pe
+    for e in range(k):                                    # every error mask on the B bits
+        flipped = (e >> np.arange(nbits)) & 1
+        pe = np.prod(np.where(flipped, rates, 1 - rates))
+        if pe > 0:
+            t[np.arange(k), level_of[words ^ e]] += pe
     return t
 
 
