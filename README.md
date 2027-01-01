@@ -543,6 +543,38 @@ of the stored kernel, so it becomes compute-bound once enough rows share each we
 - **Small layers need more rows than large ones** (108 against 52 in FP32), because activation
   traffic grows with `d_in + d_out` and FLOPs with `d_in d_out`.
 
+**What would that kernel look like?** `vit_lora_jax/kernel.py` is one, in Pallas: it reads the
+indices packed two per byte, decodes a tile at a time on chip, and adds the LoRA up-projection to
+the output tile before writing it, so the unmerged adapter's sum costs no extra pass. Byte *i*
+pairs row *i* with row *i* + *K*/2, so the two nibbles of a tile multiply the two halves of *x*
+and nothing has to be interleaved. `python -m vit_lora_jax.kernel` runs it on CPU in interpret
+mode against decode-then-matmul (largest error 3.8e-6 over the five Linear shapes), and lowers
+each shape to a Triton kernel for a T4 without a GPU, which checks that Triton can express every
+operation in it. Writing it shows three costs that the roofline above leaves out:
+
+- **The patch embedding does not fit.** Triton needs power-of-two tiles and dot dimensions of at
+  least 16, so the 48 input features have to be zero-padded to 64 (a third more FLOPs there).
+- **The lookup is not free in FP32.** A gather from registers does not lower in Triton, so each
+  weight is decoded by 15 selects, shared by the tile's rows: 15 / `block_m` selects per
+  multiply-add, 23% at 64 rows and 12% at 128. On a T4 both run on the same CUDA cores, so a
+  compute-bound layer pays part of that. It is also why fast int4 kernels decode with bit tricks
+  instead of a table.
+- **Tiling can cost more traffic than 4-bit saves.** Each row block reads all the weights and
+  each column block reads its rows of *x* again. Counting that with no cache reuse
+  (`kernel.tile_bytes`), in MB per layer:
+
+| Batch | Linear | FP32, each operand once | 4-bit, once | 4-bit, 64×64 tiles | 4-bit, 128×128 tiles |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | q, k, v, attention output | 0.246 | 0.117 | 0.215 | 0.166 |
+| 1 | MLP fc1 | 0.442 | 0.184 | 0.430 | 0.283 |
+| 256 | q, k, v, attention output | 25.3 | 25.2 | 55.1 | 40.1 |
+| 256 | MLP fc1 | 38.0 | 37.8 | 110.1 | 67.6 |
+
+  At batch 1 the 64×64 tiling keeps 24% of the 4-bit saving for q, k, v and o, and 5% for fc1.
+  At batch 256 the re-reads of *x* would move 1.6–2.9× the bytes of reading FP32 weights once. Whether they hit in
+  the T4's L2 cache instead depends on the order the tiles run in, which only a timing on the GPU
+  can show. The kernel has not been run on a GPU yet.
+
 | Deployment option | Weight storage | Latency (batch 256) | Accuracy at 50% faults |
 | --- | ---: | ---: | ---: |
 | FP32 dense (no faults) | 7.22 MB | 35.75 ms | 80.83% (clean) |
@@ -630,6 +662,13 @@ compute-bound row count is the exact threshold (one row fewer is memory-bound), 
 balance × bytes per weight / 2 for large layers, and that the bytes read per kernel format equal
 the bytes `quant.storage_breakdown` says it stores.
 
+The kernel tests run `vit_lora_jax/kernel.py` in Pallas interpret mode and check it against
+decode-then-matmul for every Linear shape, with and without LoRA, for rows and columns that are
+not a multiple of the tile, for codebooks with fewer than 16 levels, and for a faulty clustered
+layer decoded by `clustering.decode`. They check the packing round trip and nibble layout, that the
+patch embedding is refused until padded, that every Linear lowers to a Triton kernel for a T4,
+and that `tile_bytes` equals `cost.linear` when one tile covers the output.
+
 The perturbation tests check the closed-form fault energy in `vit_lora_jax/perturb.py` against
 the fault injector, and check that the 1/12 break-even rate is exact for uniform cells, holds
 within 15% for uniform, normal and Laplace weights, and drops when a matrix has an outlier.
@@ -703,6 +742,8 @@ unmerged model.
 
 - Profile the unmerged-adapter overhead, and time rank 4 against rank 16, to test the roofline
   estimate (memory traffic at batch 256, per-operation cost at batch 1).
+- Time `kernel.decode_matmul` on the T4 against decode-then-matmul and the FP32 base layer, at
+  batch 1 and 256 and two tile sizes, to see how much of the decode and the re-reads are hidden.
 - Plug the level error rates of the lab's CTT device model (the `level-dependent-faults` branch,
   based on MaxNVM chip measurements) into `vit_lora_jax/levels.py`, and rerun the fault sweep
   with them.

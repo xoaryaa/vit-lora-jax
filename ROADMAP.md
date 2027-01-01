@@ -21,6 +21,8 @@ Code cleanup and follow-up experiments. Items marked *(needs Colab)* need a GPU 
 - [x] Count FLOPs and bytes moved by unmerged adapters, with a T4 roofline bound (`vit_lora_jax/cost.py`)
 - [x] Roofline for decoding INT8 and 4-bit kernels on the fly: rows each layer needs to be compute-bound, and whether 4-bit weights could be faster than INT8 (`vit_lora_jax/cost.py`)
 - [ ] Profile unmerged-adapter overhead on the T4, and time rank 4 vs. rank 16, to test that estimate *(needs Colab)*
+- [x] Pallas kernel that decodes packed 4-bit indices on chip inside the matmul, with the LoRA up-projection in its epilogue, checked in interpret mode and lowered to Triton for a T4 on CPU, with tiled traffic accounting (`vit_lora_jax/kernel.py`)
+- [ ] Time `kernel.decode_matmul` on the T4 against decode-then-matmul and the FP32 layer, at batch 1 and 256 and 64×64 vs. 128×128 tiles *(needs Colab)*
 - [x] Level-dependent fault channels: sampler, closed-form bias and noise, and how much the per-level profile matters at a fixed fault rate (`vit_lora_jax/levels.py`)
 - [ ] Fill in the CTT level error rates from the lab's `level-dependent-faults` branch and rerun the fault sweep with `generate_channel_pattern` *(needs the lab branch's rates; the sweep needs Colab)*
 - [ ] Repeat LoRA runs over several training seeds and fault patterns *(needs Colab)*
